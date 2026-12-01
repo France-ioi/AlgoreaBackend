@@ -88,10 +88,10 @@ func (srv *Service) refreshTokens(
 	}
 
 	var retrieveError *oauth2.RetrieveError
-	if errors.As(err, &retrieveError) &&
-		retrieveError.Response.StatusCode == http.StatusUnauthorized {
-		// The refresh token is invalid
-		logging.EntryFromContext(ctx).Warnf("The refresh token is invalid for user %d", user.GroupID)
+	if errors.As(err, &retrieveError) && isDeadRefreshError(retrieveError) {
+		logging.EntryFromContext(ctx).Warnf(
+			"The refresh token is invalid for user %d (OAuth error: %q, description: %q)",
+			user.GroupID, retrieveError.ErrorCode, retrieveError.ErrorDescription)
 
 		deleteSessionFunc()
 		return "", 0, service.ErrNotFound(errors.New("the refresh token is invalid"))
@@ -121,4 +121,12 @@ func (srv *Service) refreshTokens(
 		return nil
 	}))
 	return newToken, expiresIn, nil
+}
+
+// isDeadRefreshError tells whether the login module refused the refresh because the grant is no longer valid.
+// The error code is matched rather than the description since the description varies
+// ("Session not active", "unknown refresh_token") while meaning the same thing.
+func isDeadRefreshError(retrieveError *oauth2.RetrieveError) bool {
+	return retrieveError.ErrorCode == "invalid_grant" ||
+		(retrieveError.Response != nil && retrieveError.Response.StatusCode == http.StatusUnauthorized)
 }

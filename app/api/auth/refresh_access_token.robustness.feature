@@ -49,7 +49,67 @@ Feature: Refresh an access token - robustness
       """
       The refresh token is invalid for user 14
       """
+    And logs should contain:
+      """
+      invalid_request
+      """
     # The broken token has been removed
+    And the table "sessions" should remain unchanged, except that the row with session_id "2" should be deleted
+    And the table "access_tokens" should remain unchanged, except that the rows with session_id "2" should be deleted
+
+  Scenario: Should return 404 when the login module answers invalid_grant (Session not active)
+    Given the "Authorization" request header is "Bearer john_current_token"
+    And the login module "token" endpoint for refresh token "john_expired_refresh_token" returns 400 with body:
+      """
+      {
+        "error": "invalid_grant",
+        "error_description": "Session not active"
+      }
+      """
+    When I send a POST request to "/auth/token?use_cookie=1"
+    Then the response code should be 404
+    And the response error message should contain "The refresh token is invalid"
+    And the response header "Set-Cookie" should not be set
+    And logs should contain:
+      """
+      The refresh token is invalid for user 14
+      """
+    And logs should contain:
+      """
+      invalid_grant
+      """
+    And logs should contain:
+      """
+      Session not active
+      """
+    And the table "sessions" should remain unchanged, except that the row with session_id "2" should be deleted
+    And the table "access_tokens" should remain unchanged, except that the rows with session_id "2" should be deleted
+
+  Scenario: Should return 404 when the login module answers invalid_grant (unknown refresh_token)
+    Given the "Authorization" request header is "Bearer john_current_token"
+    And the login module "token" endpoint for refresh token "john_expired_refresh_token" returns 400 with body:
+      """
+      {
+        "error": "invalid_grant",
+        "error_description": "unknown refresh_token"
+      }
+      """
+    When I send a POST request to "/auth/token?use_cookie=1"
+    Then the response code should be 404
+    And the response error message should contain "The refresh token is invalid"
+    And the response header "Set-Cookie" should not be set
+    And logs should contain:
+      """
+      The refresh token is invalid for user 14
+      """
+    And logs should contain:
+      """
+      invalid_grant
+      """
+    And logs should contain:
+      """
+      unknown refresh_token
+      """
     And the table "sessions" should remain unchanged, except that the row with session_id "2" should be deleted
     And the table "access_tokens" should remain unchanged, except that the rows with session_id "2" should be deleted
 
