@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.68.2](https://github.com/France-ioi/AlgoreaBackend/compare/v2.68.1...v2.68.2) - 2026-12-01
+
+- fix `POST /auth/token` so a login-module `invalid_grant` returns 404 and deletes the session, instead of 500
+
 ## [v2.68.1](https://github.com/France-ioi/AlgoreaBackend/compare/v2.68.0...v2.68.1) - 2026-11-23
 
 - `POST /auth/user` accepts an optional `default_language` parameter, used as the language of a newly created user when the login module returns none (existing users are never updated)
