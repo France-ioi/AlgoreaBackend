@@ -31,7 +31,7 @@ Write **why-comments** only: non-obvious choice, hardcoded threshold, library/DB
 
 ### Issue tracker
 
-Markdown under `.scratch/<feature>/`. See `docs/agents/issue-tracker.md`.
+GitHub Issues on `France-ioi/AlgoreaBackend` (`gh`). See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
