@@ -86,8 +86,9 @@ const maxNumberOfUserSessionsToKeep = 10
 //				Since the login module responds with both access and refresh tokens, the service updates the user's
 //				refresh token in this case as well.
 //				We also delete all the expired tokens of the user to keep the database leaner.
-//				If there is no refresh token for the user in the DB or if the refresh token has expired,
-//				the 'not found' error is returned.
+//				If there is no refresh token for the user in the DB or if the login module refuses the refresh token
+//				(an `invalid_grant` OAuth error or an HTTP 401 status), the session is deleted (when a refresh token exists)
+//				and the 'not found' error is returned.
 //
 //
 //		* If the `{code}` is not given,
