@@ -27,9 +27,12 @@ type updatePermissionsInput struct {
 	// the current user should have `permissions_generated.can_grant_view_generated` = 'solution_with_grant'
 	// in order to increase level of this permission. Only owners can increase it to 'solution_with_grant'.
 	CanGrantView string `json:"can_grant_view" validate:"oneof=none enter content content_with_descendants solution solution_with_grant,can_grant_view"` //nolint:lll // there's no way to make this line shorter
-	// The granted `can_view` should be >= 'content' and
-	// the current user should have `permissions_generated.can_watch_generated` = 'answer_with_grant'
+	// The granted `can_view` (the one of this permission row, including a `can_view` sent in the same request)
+	// should be >= 'info' to increase it to 'result', and >= 'content' to increase it to 'answer' or 'answer_with_grant'.
+	// The current user should have `permissions_generated.can_watch_generated` = 'answer_with_grant'
 	// in order to increase level of this permission. Only owners can increase it to 'answer_with_grant'.
+	// When `can_view` is lowered, `can_watch` is lowered too, if needed, to the highest level the new `can_view` allows:
+	// 'result' for 'info', 'none' for 'none'.
 	CanWatch string `json:"can_watch" validate:"oneof=none result answer answer_with_grant,can_watch"`
 	// The granted `can_view` should be >= 'content' and
 	// the current user should have permissions_generated.can_edit_generated = 'all_with_grant'
@@ -516,6 +519,7 @@ const (
 	content           = "content"
 	solution          = "solution"
 	solutionWithGrant = "solution_with_grant"
+	watchResult       = "result"
 	answer            = "answer"
 	answerWithGrant   = "answer_with_grant"
 	allWithGrant      = "all_with_grant"
@@ -601,7 +605,13 @@ func checkIfPossibleToModifyCanWatch(watchPermissionToSet string, currentPermiss
 		return true
 	}
 
-	if currentPermissions.CanViewValue < permissionGrantedStore.ViewIndexByName(content) {
+	// `result` only exposes scores and submission metadata, so seeing the item (`info`) is enough,
+	// while `answer` and above expose other people's submissions and require the content.
+	requiredViewPermission := content
+	if watchPermissionToSet == watchResult {
+		requiredViewPermission = info
+	}
+	if currentPermissions.CanViewValue < permissionGrantedStore.ViewIndexByName(requiredViewPermission) {
 		return false
 	}
 
@@ -675,16 +685,27 @@ func correctPermissionsDataMap(store *database.DataStore, dataMap map[string]any
 			currentCanViewValue < currentPermissions.CanGrantViewValue {
 		dataMap["can_grant_view"] = permissionGrantedStore.GrantViewNameByIndex(currentCanViewValue)
 	}
+	clampCanWatch(permissionGrantedStore, dataMap, currentPermissions)
 	if currentCanViewValue < permissionGrantedStore.ViewIndexByName(content) {
-		if permissionGrantedStore.WatchIndexByName(none) < currentPermissions.CanWatchValue {
-			dataMap["can_watch"] = none
-		}
 		if permissionGrantedStore.EditIndexByName(none) < currentPermissions.CanEditValue {
 			dataMap["can_edit"] = none
 		}
 		if currentPermissions.CanMakeSessionOfficial && currentCanViewValue < permissionGrantedStore.ViewIndexByName(info) {
 			dataMap["can_make_session_official"] = false
 		}
+	}
+}
+
+func clampCanWatch(permissionGrantedStore *database.PermissionGrantedStore, dataMap map[string]any, currentPermissions *userPermissions) {
+	maxWatchValue := permissionGrantedStore.WatchIndexByName(answerWithGrant)
+	switch {
+	case currentPermissions.CanViewValue < permissionGrantedStore.ViewIndexByName(info):
+		maxWatchValue = permissionGrantedStore.WatchIndexByName(none)
+	case currentPermissions.CanViewValue < permissionGrantedStore.ViewIndexByName(content):
+		maxWatchValue = permissionGrantedStore.WatchIndexByName(watchResult)
+	}
+	if maxWatchValue < currentPermissions.CanWatchValue {
+		dataMap["can_watch"] = permissionGrantedStore.WatchNameByIndex(maxWatchValue)
 	}
 }
 
