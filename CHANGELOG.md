@@ -1,6 +1,11 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.69.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.68.2...v2.69.0) - 2026-12-03
+
+- allow `can_watch` `result` on `PUT /groups/{source_group_id}/permissions/{group_id}/{item_id}` when the same grant's `can_view` is at least `info` (`answer` and `answer_with_grant` still require `content`)
+- when `can_view` is lowered, clamp `can_watch` to the highest level the new `can_view` allows (`result` for `info`, `none` for `none`) instead of always clearing it
+
 ## [v2.68.2](https://github.com/France-ioi/AlgoreaBackend/compare/v2.68.1...v2.68.2) - 2026-12-01
 
 - fix `POST /auth/token` so a login-module `invalid_grant` returns 404 and deletes the session, instead of 500
