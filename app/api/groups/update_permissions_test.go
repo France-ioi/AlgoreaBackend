@@ -281,8 +281,8 @@ func Test_checkIfPossibleToModifyCanWatch_AllowsSettingLowerOrSameValue(t *testi
 		})
 }
 
-func Test_checkIfPossibleToModifyCanWatch_RequiresCanViewBeGreaterOrEqualToContent(t *testing.T) {
-	testCheckerRequiresCanViewBeGreaterOrEqualToContent(t, canWatchValues(), answerWithGrant,
+func Test_checkIfPossibleToModifyCanWatch_RequiresMinimumCanView(t *testing.T) {
+	testCheckerRequiresMinimumCanView(t, canWatchValues(), answerWithGrant,
 		func(newValue string) string {
 			// `result` only exposes scores, so `info` is enough
 			if newValue == watchResult {
@@ -304,7 +304,7 @@ func Test_checkIfPossibleToModifyCanWatch_RequiresCanViewBeGreaterOrEqualToConte
 		})
 }
 
-func testCheckerRequiresCanViewBeGreaterOrEqualToContent(
+func testCheckerRequiresMinimumCanView(
 	t *testing.T, values []string, stopValue string, requiredViewFor func(newValue string) string, funcToCheck any,
 	currentPermissionsGenerator func(
 		value any, viewValue string, permissionGrantedStore *database.PermissionGrantedStore) *userPermissions,
@@ -409,8 +409,8 @@ func Test_checkIfPossibleToModifyCanEdit_AllowsSettingLowerOrSameValue(t *testin
 		})
 }
 
-func Test_checkIfPossibleToModifyCanEdit_RequiresCanViewBeGreaterOrEqualToContent(t *testing.T) {
-	testCheckerRequiresCanViewBeGreaterOrEqualToContent(t, canEditValues(), allWithGrant,
+func Test_checkIfPossibleToModifyCanEdit_RequiresMinimumCanView(t *testing.T) {
+	testCheckerRequiresMinimumCanView(t, canEditValues(), allWithGrant,
 		func(string) string { return content },
 		checkIfPossibleToModifyCanEdit,
 		func(value any, viewValue string, permissionGrantedStore *database.PermissionGrantedStore) *userPermissions {

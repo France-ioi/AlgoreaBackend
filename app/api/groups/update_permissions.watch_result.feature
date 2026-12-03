@@ -110,9 +110,13 @@ Feature: Change can_watch of a granted permission depending on its can_view
     | info     | {"can_watch":"answer"}                    |
     | info     | {"can_watch":"answer_with_grant"}         |
     | info     | {"can_view":"info","can_watch":"answer"}  |
+    | content  | {"can_view":"info","can_watch":"answer"}  |
 
   Scenario: Another grant with a higher can_view does not make result legal
     Given I am the user with id "21"
+    And the database table "permissions_generated" also has the following rows:
+      | group_id | item_id | can_view_generated | can_grant_view_generated | can_watch_generated | can_edit_generated | is_owner_generated |
+      | 23       | 102     | content            | none                     | none                | none               | false              |
     And the database table "permissions_granted" also has the following rows:
       | group_id | item_id | can_view | can_watch | origin           | source_group_id | latest_update_at    |
       | 23       | 102     | none     | none      | group_membership | 25              | 2019-05-30 11:00:00 |
