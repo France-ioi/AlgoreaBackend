@@ -283,6 +283,13 @@ func Test_checkIfPossibleToModifyCanWatch_AllowsSettingLowerOrSameValue(t *testi
 
 func Test_checkIfPossibleToModifyCanWatch_RequiresCanViewBeGreaterOrEqualToContent(t *testing.T) {
 	testCheckerRequiresCanViewBeGreaterOrEqualToContent(t, canWatchValues(), answerWithGrant,
+		func(newValue string) string {
+			// `result` only exposes scores, so `info` is enough
+			if newValue == watchResult {
+				return info
+			}
+			return content
+		},
 		checkIfPossibleToModifyCanWatch,
 		func(value any, viewValue string, permissionGrantedStore *database.PermissionGrantedStore) *userPermissions {
 			return &userPermissions{
@@ -298,7 +305,7 @@ func Test_checkIfPossibleToModifyCanWatch_RequiresCanViewBeGreaterOrEqualToConte
 }
 
 func testCheckerRequiresCanViewBeGreaterOrEqualToContent(
-	t *testing.T, values []string, stopValue string, funcToCheck any,
+	t *testing.T, values []string, stopValue string, requiredViewFor func(newValue string) string, funcToCheck any,
 	currentPermissionsGenerator func(
 		value any, viewValue string, permissionGrantedStore *database.PermissionGrantedStore) *userPermissions,
 	managerPermissionsGenerator func(
@@ -324,7 +331,7 @@ func testCheckerRequiresCanViewBeGreaterOrEqualToContent(
 				t.Run(fmt.Sprintf("%s -> %s, %s",
 					currentValue, newValue, currentCanViewValue), func(t *testing.T) {
 					assert.Equal(t,
-						permissionGrantedStore.ViewIndexByName(content) <= permissionGrantedStore.ViewIndexByName(currentCanViewValue),
+						permissionGrantedStore.ViewIndexByName(requiredViewFor(newValue)) <= permissionGrantedStore.ViewIndexByName(currentCanViewValue),
 						reflect.ValueOf(funcToCheck).Call([]reflect.Value{
 							reflect.ValueOf(newValue),
 							reflect.ValueOf(currentPermissionsGenerator(currentValue, currentCanViewValue, dataStore.PermissionsGranted())),
@@ -404,6 +411,7 @@ func Test_checkIfPossibleToModifyCanEdit_AllowsSettingLowerOrSameValue(t *testin
 
 func Test_checkIfPossibleToModifyCanEdit_RequiresCanViewBeGreaterOrEqualToContent(t *testing.T) {
 	testCheckerRequiresCanViewBeGreaterOrEqualToContent(t, canEditValues(), allWithGrant,
+		func(string) string { return content },
 		checkIfPossibleToModifyCanEdit,
 		func(value any, viewValue string, permissionGrantedStore *database.PermissionGrantedStore) *userPermissions {
 			return &userPermissions{
@@ -1043,11 +1051,13 @@ func Test_correctPermissionsDataMap(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+const canWatchKey = "can_watch"
+
 func generateCorrectPermissionsDataMapTestsForWatchOrEdit(permission string) []correctPermissionsDataMapTest {
 	var value2, value3, value4 string
 	switch permission {
-	case "can_watch":
-		value2 = "result"
+	case canWatchKey:
+		value2 = watchResult
 		value3 = "answer"
 		value4 = "answer_with_grant"
 	case "can_edit":
@@ -1055,15 +1065,26 @@ func generateCorrectPermissionsDataMapTestsForWatchOrEdit(permission string) []c
 		value3 = "all"
 		value4 = "all_with_grant"
 	}
+	// `can_watch = result` is allowed at `info`, while `can_edit` requires `content`.
+	infoValue2Expected, infoValue3Expected, infoValue4Expected := none, none, none
+	if permission == canWatchKey {
+		infoValue2Expected, infoValue3Expected, infoValue4Expected = "", watchResult, watchResult
+	}
+	infoExpected := func(expected string) map[string]any {
+		if expected == "" {
+			return map[string]any{}
+		}
+		return map[string]any{permission: expected}
+	}
 	return []correctPermissionsDataMapTest{
 		{"none", "none", map[string]any{}},
 		{"none", value2, map[string]any{permission: "none"}},
 		{"none", value3, map[string]any{permission: "none"}},
 		{"none", value4, map[string]any{permission: "none"}},
 		{"info", "none", map[string]any{}},
-		{"info", value2, map[string]any{permission: "none"}},
-		{"info", value3, map[string]any{permission: "none"}},
-		{"info", value4, map[string]any{permission: "none"}},
+		{"info", value2, infoExpected(infoValue2Expected)},
+		{"info", value3, infoExpected(infoValue3Expected)},
+		{"info", value4, infoExpected(infoValue4Expected)},
 		{"content", "none", map[string]any{}},
 		{"content", value2, map[string]any{}},
 		{"content", value3, map[string]any{}},

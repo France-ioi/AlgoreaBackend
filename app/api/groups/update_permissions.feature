@@ -443,15 +443,15 @@ Feature: Change item access rights for a group
       | 21       | 102     | 23              | group_membership | solution   | solution_with_grant | answer_with_grant | all_with_grant | true                        | true       | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 | 0                                                  |
       | 23       | 100     | 23              | group_membership | content    | none                | none              | none           | false                       | false      | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 | 0                                                  |
       | 23       | 102     | 23              | group_membership | none       | none                | none              | none           | false                       | false      | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 | 0                                                  |
-      | 23       | 102     | 25              | group_membership | info       | enter               | none              | none           | true                        | false      | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 | 1                                                  |
+      | 23       | 102     | 25              | group_membership | info       | enter               | result            | none           | true                        | false      | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 | 1                                                  |
     And the table "permissions_generated" should be:
       | group_id | item_id | can_view_generated | can_grant_view_generated | can_watch_generated | can_edit_generated | is_owner_generated |
       | 21       | 102     | solution           | solution_with_grant      | answer_with_grant   | all_with_grant     | true               |
       | 21       | 103     | content            | solution                 | answer              | all                | false              |
       | 23       | 100     | content            | none                     | none                | none               | false              |
       | 23       | 101     | info               | none                     | none                | none               | false              |
-      | 23       | 102     | info               | enter                    | none                | none               | false              |
-      | 23       | 103     | none               | enter                    | none                | none               | false              |
+      | 23       | 102     | info               | enter                    | result              | none               | false              |
+      | 23       | 103     | none               | enter                    | result              | none               | false              |
     And the table "attempts" should remain unchanged
     And the table "results" should be:
       | attempt_id | participant_id | item_id |
