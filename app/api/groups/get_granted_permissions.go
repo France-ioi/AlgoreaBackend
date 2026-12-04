@@ -87,8 +87,12 @@ type grantedPermissionsViewScannedRow struct {
 //
 //		The item `id` and `type` are always returned. `requires_explicit_entry` and `string` (`title` and `language_tag`)
 //		are returned only when the current user (aggregated over their ancestor groups) has `can_view_generated` >= 'info'
-//		on the item. Otherwise they are omitted. `string.title` is null when the item has no title in the
-//		user's default language nor in the item's default language.
+//		on the item. Otherwise they are omitted. `string.title` is null when the title of the item's string is null in the database
+//		(the string is taken in the user's default language when it exists, otherwise in the item's default language),
+//		`string.language_tag` is null when the item has no string at all.
+//
+//
+//		Note: `item.title` and `item.language_tag` have moved into `item.string`.
 //
 //
 //		When `{descendants}` is 0, source groups of permissions are ancestors of the `group_id` group (including the group itself)

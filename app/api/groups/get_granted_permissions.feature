@@ -45,6 +45,7 @@ Feature: Get permissions granted to a group
       | 102      | fr           | Chapitre B |
       | 104      | fr           | Chapitre C |
       | 105      | fr           | Compétence |
+      | 106      | fr           | null       |
     And the database table "permissions_granted" also has the following rows:
       | group_id | item_id | source_group_id | origin           | can_view | can_grant_view | can_watch | can_edit | is_owner | can_request_help_to | can_make_session_official | can_enter_from      | can_enter_until     |
       | 31       | 102     | 10              | group_membership | info     | none           | none      | none     | false    | null                | false                     | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 |
@@ -71,7 +72,7 @@ Feature: Get permissions granted to a group
       | group_id | item_id | can_view_generated | can_grant_view_generated | can_watch_generated | can_edit_generated |
       | 8        | 101     | content            | enter                    | none                | none               |
       | 21       | 101     | none               | none                     | none                | none               |
-      | 21       | 102     | info               | none                     | answer_with_grant   | none               |
+      | 21       | 102     | info               | none                     | none                | none               |
       | 21       | 103     | none               | none                     | answer              | all                |
       | 21       | 104     | none               | none                     | none                | all_with_grant     |
       | 21       | 106     | solution           | none                     | none                | none               |
@@ -97,7 +98,7 @@ Feature: Get permissions granted to a group
       },
       {
         "group": {"id": "25", "name": "some class"},
-        "item": {"id": "106", "requires_explicit_entry": false, "string": {"language_tag": null, "title": null}, "type": "Task"},
+        "item": {"id": "106", "requires_explicit_entry": false, "string": {"language_tag": "fr", "title": null}, "type": "Task"},
         "permissions": {
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "none", "can_make_session_official": false, "can_view": "content", "can_watch": "none",
@@ -231,7 +232,7 @@ Feature: Get permissions granted to a group
       },
       {
         "group": {"id": "25", "name": "some class"},
-        "item": {"id": "106", "requires_explicit_entry": false, "string": {"language_tag": null, "title": null}, "type": "Task"},
+        "item": {"id": "106", "requires_explicit_entry": false, "string": {"language_tag": "fr", "title": null}, "type": "Task"},
         "permissions": {
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "none", "can_make_session_official": false, "can_view": "content", "can_watch": "none",
@@ -511,6 +512,27 @@ Feature: Get permissions granted to a group
         "permissions": {
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "none", "can_make_session_official": true, "can_view": "none", "can_watch": "none",
+          "is_owner": false,
+          "can_request_help_to": null
+        },
+        "source_group": {"id": "26", "name": "other class"}
+      }
+    ]
+    """
+
+  Scenario: Paging continues after a row whose title is null
+    Given I am the user with id "21"
+    When I send a GET request to "/groups/25/granted_permissions?from.source_group.id=25&from.group.id=25&from.item.id=106&limit=1"
+    Then the response code should be 200
+    And the response body should be, in JSON:
+    """
+    [
+      {
+        "group": {"id": "10", "name": "Other"},
+        "item": {"id": "102", "requires_explicit_entry": true, "string": {"language_tag": "fr", "title": "Chapitre B"}, "type": "Chapter"},
+        "permissions": {
+          "can_edit": "none", "can_enter_from": "2999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
+          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
           "is_owner": false,
           "can_request_help_to": null
         },
