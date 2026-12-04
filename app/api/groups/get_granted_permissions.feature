@@ -619,3 +619,24 @@ Feature: Get permissions granted to a group
       }
     ]
     """
+
+  Scenario: Paging starts from a row whose source group the caller cannot grant as
+    Given I am the user with id "21"
+    When I send a GET request to "/groups/25/granted_permissions?from.source_group.id=10&from.group.id=25&from.item.id=101&limit=1"
+    Then the response code should be 200
+    And the response body should be, in JSON:
+    """
+    [
+      {
+        "group": {"id": "10", "name": "Other"},
+        "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
+        "permissions": {
+          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
+          "can_grant_view": "none", "can_make_session_official": true, "can_view": "none", "can_watch": "none",
+          "is_owner": false,
+          "can_request_help_to": null
+        },
+        "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
+      }
+    ]
+    """

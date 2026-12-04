@@ -109,8 +109,7 @@ type grantedPermissionsViewScannedRow struct {
 //		whether or not the current user holds `can_grant_group_access` on them.
 //
 //		When `{descendants}` is 1, source groups of permissions are the ancestors of the `group_id` group (including the group itself),
-//		whether or not the current user holds `can_grant_group_access` on them, or the descendants of the `group_id` group
-//		managed by the current user with `can_grant_group_access` permission.
+//		whether or not the current user holds `can_grant_group_access` on them, or the descendants of the `group_id` group.
 //
 //
 //		Each `source_group.current_user_can_grant_group_access` is true when the current user holds `can_grant_group_access`
@@ -221,11 +220,11 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 					Select("child_group_id AS id").
 					Where("ancestor_group_id = ?", groupID))
 
+		// The caller holds grant group access on {group_id}, hence on all its descendants,
+		// so descendant source groups need no extra filtering.
 		sourceGroupsQuery = store.Groups().
 			Where("groups.type != 'User'").
 			Where("id IN ?", ancestorsAndDescendantsQuery.SubQuery()).
-			Where("id IN (?) OR id IN ?", managedGroupsWithCanGrantGroupAccessIDs,
-				store.ActiveGroupAncestors().Select("ancestor_group_id").Where("child_group_id = ?", groupID).SubQuery()).
 			Select("groups.id, groups.name, groups.id IN (?) AS current_user_can_grant_group_access", managedGroupsWithCanGrantGroupAccessIDs)
 
 		groupsQuery = store.Groups().
