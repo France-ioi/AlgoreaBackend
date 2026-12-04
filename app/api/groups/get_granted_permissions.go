@@ -92,7 +92,7 @@ type grantedPermissionsViewScannedRow struct {
 //		`string.language_tag` is null when the item has no string at all.
 //
 //
-//		Note: `item.title` and `item.language_tag` have moved into `item.string`.
+//		`item.title` and `item.language_tag` have moved into `item.string`.
 //
 //
 //		When `{descendants}` is 0, source groups of permissions are ancestors of the `group_id` group (including the group itself)
