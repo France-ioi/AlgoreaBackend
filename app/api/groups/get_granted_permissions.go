@@ -17,6 +17,16 @@ type grantedPermissionsViewResultRowGroup struct {
 	Name string `json:"name"`
 }
 
+type grantedPermissionsViewResultSourceGroup struct {
+	// required: true
+	ID int64 `json:"id,string"`
+	// required: true
+	Name string `json:"name"`
+	// True when the current user holds `can_grant_group_access` on the source group (directly or through an ancestor of it)
+	// required: true
+	CurrentUserCanGrantGroupAccess bool `json:"current_user_can_grant_group_access"`
+}
+
 type grantedPermissionsViewResultPermissions struct {
 	structures.ItemPermissions
 
@@ -52,7 +62,7 @@ type grantedPermissionsViewResultItem struct {
 // swagger:model grantedPermissionsViewResultRow
 type grantedPermissionsViewResultRow struct {
 	// required: true
-	SourceGroup grantedPermissionsViewResultRowGroup `json:"source_group"`
+	SourceGroup grantedPermissionsViewResultSourceGroup `json:"source_group"`
 	// required: true
 	Group grantedPermissionsViewResultRowGroup `json:"group"`
 	// required: true
@@ -62,8 +72,8 @@ type grantedPermissionsViewResultRow struct {
 }
 
 type grantedPermissionsViewScannedRow struct {
-	SourceGroup grantedPermissionsViewResultRowGroup `gorm:"embedded;embedded_prefix:source_group__"`
-	Group       grantedPermissionsViewResultRowGroup `gorm:"embedded;embedded_prefix:group__"`
+	SourceGroup grantedPermissionsViewResultSourceGroup `gorm:"embedded;embedded_prefix:source_group__"`
+	Group       grantedPermissionsViewResultRowGroup    `gorm:"embedded;embedded_prefix:group__"`
 	Item        struct {
 		ID                    int64
 		Title                 *string
@@ -95,11 +105,16 @@ type grantedPermissionsViewScannedRow struct {
 //		`item.title` and `item.language_tag` have moved into `item.string`.
 //
 //
-//		When `{descendants}` is 0, source groups of permissions are ancestors of the `group_id` group (including the group itself)
-//		managed by the current user with `can_grant_group_access` permission.
+//		When `{descendants}` is 0, source groups of permissions are the ancestors of the `group_id` group (including the group itself),
+//		whether or not the current user holds `can_grant_group_access` on them.
 //
-//		When `{descendants}` is 1, source groups of permissions are ancestors of the `group_id` group (including the group itself)
-//		or descendants of the `group_id` group managed by the current user with `can_grant_group_access` permission.
+//		When `{descendants}` is 1, source groups of permissions are the ancestors of the `group_id` group (including the group itself),
+//		whether or not the current user holds `can_grant_group_access` on them, or the descendants of the `group_id` group.
+//
+//
+//		Each `source_group.current_user_can_grant_group_access` is true when the current user holds `can_grant_group_access`
+//		on the source group, directly or through an ancestor of it. Clients must not assume that every returned source group
+//		is one the current user can grant as.
 //
 //		* The current user must be a manager (with `can_grant_group_access` permission) of `{group_id}`.
 //	parameters:
@@ -205,11 +220,12 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 					Select("child_group_id AS id").
 					Where("ancestor_group_id = ?", groupID))
 
+		// The caller holds grant group access on {group_id}, hence on all its descendants,
+		// so descendant source groups need no extra filtering.
 		sourceGroupsQuery = store.Groups().
 			Where("groups.type != 'User'").
-			Where("id IN (?)", managedGroupsWithCanGrantGroupAccessIDs).
 			Where("id IN ?", ancestorsAndDescendantsQuery.SubQuery()).
-			Select("groups.id, groups.name")
+			Select("groups.id, groups.name, groups.id IN (?) AS current_user_can_grant_group_access", managedGroupsWithCanGrantGroupAccessIDs)
 
 		groupsQuery = store.Groups().
 			Joins("JOIN groups_ancestors_active ON groups_ancestors_active.child_group_id = groups.id").
@@ -219,10 +235,10 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 	} else {
 		sourceGroupsQuery = store.ActiveGroupAncestors().
 			Where("child_group_id = ?", groupID).
-			Where("ancestor_group_id IN (?)", managedGroupsWithCanGrantGroupAccessIDs).
 			Joins("JOIN `groups` ON groups.id = ancestor_group_id").
 			Where("groups.type != 'User'").
-			Select("groups.id, groups.name")
+			Select("groups.id, groups.name, groups.id IN (?) AS current_user_can_grant_group_access",
+				managedGroupsWithCanGrantGroupAccessIDs)
 
 		groupsQuery = store.Groups().
 			Joins("JOIN groups_ancestors_active ON groups_ancestors_active.ancestor_group_id = groups.id").
@@ -245,6 +261,7 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 		Select(`
 			target_group.id AS group__id, target_group.name AS group__name,
 			source_group.id AS source_group__id, source_group.name AS source_group__name,
+			source_group.current_user_can_grant_group_access AS source_group__current_user_can_grant_group_access,
 			items.id AS item__id,
 			IF(user_strings.language_tag IS NULL, default_strings.title, user_strings.title) AS item__title,
 			COALESCE(user_strings.language_tag, default_strings.language_tag) AS item__language_tag,

@@ -23,3 +23,13 @@ _Avoid_: user id
 **Personal info**:
 The user's identifying attributes (notably real name) whose visibility to others is governed by personal-info access approvals.
 _Avoid_: profile, private data
+
+## Permissions
+
+**Source group**:
+The group an item permission is given as. It is the group the permission is given to, or an ancestor of that group.
+_Avoid_: giver group, granting group
+
+**Grant group access**:
+A manager's right to give item permissions to the members of a group. Held on a group, it is also held on that group's descendants.
+_Avoid_: manage a permission, edit a grant
