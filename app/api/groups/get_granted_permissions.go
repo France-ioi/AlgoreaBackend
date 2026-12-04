@@ -30,28 +30,49 @@ type grantedPermissionsViewResultPermissions struct {
 	CanRequestHelpTo *int64 `json:"can_request_help_to"`
 }
 
+type grantedPermissionsViewResultItemString struct {
+	// required: true
+	Title *string `json:"title"`
+	// required: true
+	LanguageTag *string `json:"language_tag"`
+}
+
+type grantedPermissionsViewResultItem struct {
+	// required: true
+	ID int64 `json:"id,string"`
+	// required: true
+	// enum: Chapter,Task,Skill
+	Type string `json:"type"`
+	// Only present when the current user can view the item (`can_view_generated` >= 'info')
+	RequiresExplicitEntry *bool `json:"requires_explicit_entry,omitempty"`
+	// Only present when the current user can view the item (`can_view_generated` >= 'info')
+	String *grantedPermissionsViewResultItemString `json:"string,omitempty"`
+}
+
 // swagger:model grantedPermissionsViewResultRow
 type grantedPermissionsViewResultRow struct {
 	// required: true
-	SourceGroup grantedPermissionsViewResultRowGroup `gorm:"embedded;embedded_prefix:source_group__" json:"source_group"`
+	SourceGroup grantedPermissionsViewResultRowGroup `json:"source_group"`
 	// required: true
-	Group grantedPermissionsViewResultRowGroup `gorm:"embedded;embedded_prefix:group__" json:"group"`
+	Group grantedPermissionsViewResultRowGroup `json:"group"`
 	// required: true
-	Item struct {
-		// required: true
-		ID int64 `json:"id,string"`
-		// required: true
-		Title *string `json:"title"`
-		// required: true
-		// enum: Chapter,Task,Skill
-		Type string `json:"type"`
-		// required: true
-		LanguageTag string `json:"language_tag"`
-		// required: true
-		RequiresExplicitEntry bool `json:"requires_explicit_entry"`
-	} `json:"item" gorm:"embedded;embedded_prefix:item__"`
+	Item grantedPermissionsViewResultItem `json:"item"`
 	// required: true
-	Permissions grantedPermissionsViewResultPermissions `gorm:"embedded;embedded_prefix:permissions__" json:"permissions"`
+	Permissions grantedPermissionsViewResultPermissions `json:"permissions"`
+}
+
+type grantedPermissionsViewScannedRow struct {
+	SourceGroup grantedPermissionsViewResultRowGroup `gorm:"embedded;embedded_prefix:source_group__"`
+	Group       grantedPermissionsViewResultRowGroup `gorm:"embedded;embedded_prefix:group__"`
+	Item        struct {
+		ID                    int64
+		Title                 *string
+		Type                  string
+		LanguageTag           *string
+		RequiresExplicitEntry bool
+		Visible               bool
+	} `gorm:"embedded;embedded_prefix:item__"`
+	Permissions grantedPermissionsViewResultPermissions `gorm:"embedded;embedded_prefix:permissions__"`
 }
 
 // swagger:operation GET /groups/{group_id}/granted_permissions groups grantedPermissionsView
@@ -59,9 +80,19 @@ type grantedPermissionsViewResultRow struct {
 //	---
 //	summary: View granted permissions
 //	description:
-//		List all permissions granted to a group and its ancestors or to its descendants.
-//		Only permissions granted on items for which the current user has
-//		`can_grant_view` > 'none' or `can_watch` = 'answer_with_grant' or `can_edit` = 'all_with_grant' are displayed.
+//		List all permissions granted to a group and its ancestors or to its descendants
+//		(only non-empty permissions with the `group_membership` origin).
+//		Permissions are listed whatever the current user's rights on the items are.
+//
+//
+//		The item `id` and `type` are always returned. `requires_explicit_entry` and `string` (`title` and `language_tag`)
+//		are returned only when the current user (aggregated over their ancestor groups) has `can_view_generated` >= 'info'
+//		on the item. Otherwise they are omitted. `string.title` is null when the title of the item's string is null in the database
+//		(the string is taken in the user's default language when it exists, otherwise in the item's default language),
+//		`string.language_tag` is null when the item has no string at all.
+//
+//
+//		`item.title` and `item.language_tag` have moved into `item.string`.
 //
 //
 //		When `{descendants}` is 0, source groups of permissions are ancestors of the `group_id` group (including the group itself)
@@ -159,11 +190,6 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 		return service.ErrAPIInsufficientAccessRights
 	}
 
-	itemsQuery := store.Permissions().MatchingUserAncestors(user).
-		Where("? OR can_watch_generated = 'answer_with_grant' OR can_edit_generated = 'all_with_grant'",
-			store.PermissionsGranted().PermissionIsAtLeastSQLExpr("grant_view", "enter")).
-		Select("DISTINCT item_id AS id")
-
 	// Used to be a subquery, but it failed with MySQL-8.0.26 due to obscure bugs introduced in this version.
 	// It works when doing the query first and using the result in the second query.
 	// See commit 5a25fbded8134c93c72dc853f72071943a1bd24c
@@ -204,12 +230,12 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 			Select("groups.id, groups.name")
 	}
 
-	var permissions []grantedPermissionsViewResultRow
+	var scannedRows []grantedPermissionsViewScannedRow
 	query := store.PermissionsGranted().
 		Joins("JOIN ? AS source_group ON source_group.id = source_group_id", sourceGroupsQuery.SubQuery()).
 		Joins("JOIN ? AS target_group ON target_group.id = group_id", groupsQuery.SubQuery()).
-		Joins("JOIN items ON items.id = item_id").
-		Where("items.id IN (?)", itemsQuery.SubQuery()).
+		Joins("JOIN items ON items.id = permissions_granted.item_id").
+		JoinsPermissionsForGroupToItems(user.GroupID).
 		Where("origin = 'group_membership'").
 		JoinsUserAndDefaultItemStrings(user).
 		Where(`
@@ -224,12 +250,14 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 			COALESCE(user_strings.language_tag, default_strings.language_tag) AS item__language_tag,
 			items.requires_explicit_entry AS item__requires_explicit_entry,
 			items.type AS item__type,
+			permissions.can_view_generated_value >= ? AS item__visible,
 			can_view AS permissions__can_view, can_grant_view AS permissions__can_grant_view,
 			can_watch AS permissions__can_watch, can_edit AS permissions__can_edit,
 			can_make_session_official AS permissions__can_make_session_official,
 			is_owner AS permissions__is_owner, can_enter_from AS permissions__can_enter_from,
 			can_request_help_to AS permissions__can_request_help_to,
-			can_enter_until AS permissions__can_enter_until`)
+			can_enter_until AS permissions__can_enter_until`,
+			store.PermissionsGranted().PermissionIndexByKindAndName("view", "info"))
 
 	query = service.NewQueryLimiter().Apply(httpRequest, query)
 	query, err = service.ApplySortingAndPaging(
@@ -255,7 +283,25 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 		})
 	service.MustNotBeError(err)
 
-	service.MustNotBeError(query.Scan(&permissions).Error())
+	service.MustNotBeError(query.Scan(&scannedRows).Error())
+
+	permissions := make([]grantedPermissionsViewResultRow, 0, len(scannedRows))
+	for index := range scannedRows {
+		row := &scannedRows[index]
+		result := grantedPermissionsViewResultRow{
+			SourceGroup: row.SourceGroup,
+			Group:       row.Group,
+			Item:        grantedPermissionsViewResultItem{ID: row.Item.ID, Type: row.Item.Type},
+			Permissions: row.Permissions,
+		}
+		if row.Item.Visible {
+			result.Item.RequiresExplicitEntry = &row.Item.RequiresExplicitEntry
+			result.Item.String = &grantedPermissionsViewResultItemString{
+				Title: row.Item.Title, LanguageTag: row.Item.LanguageTag,
+			}
+		}
+		permissions = append(permissions, result)
+	}
 	render.Respond(responseWriter, httpRequest, permissions)
 	return nil
 }
