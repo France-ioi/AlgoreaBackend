@@ -100,20 +100,6 @@ func (u *User) CanRequestHelpTo(store *DataStore, itemID, helperGroupID int64) b
 	return canRequestHelpTo
 }
 
-// GetManagedGroupsWithCanGrantGroupAccessIDs retrieves all group ids that the user manages and for which
-// he can_grant_group_access.
-func (u *User) GetManagedGroupsWithCanGrantGroupAccessIDs(store *DataStore) []int64 {
-	var managedGroupsWithCanGrantGroupAccessIDs []int64
-
-	store.ActiveGroupAncestors().ManagedByUser(u).
-		Group("groups_ancestors_active.child_group_id").
-		Having("MAX(group_managers.can_grant_group_access)").
-		Select("groups_ancestors_active.child_group_id AS id").
-		Pluck("id", &managedGroupsWithCanGrantGroupAccessIDs)
-
-	return managedGroupsWithCanGrantGroupAccessIDs
-}
-
 // CanWatchGroupMembers checks whether the user can watch a group / a participant.
 func (u *User) CanWatchGroupMembers(s *DataStore, groupID int64) bool {
 	userCanWatchGroupMembers, err := s.ActiveGroupAncestors().ManagedByUser(u).
