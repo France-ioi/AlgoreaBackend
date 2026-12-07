@@ -1,6 +1,13 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.70.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.69.0...v2.70.0) - 2026-12-07
+
+- `GET /groups/{group_id}/granted_permissions` returns every non-empty `group_membership` grant for the view's source and target groups, including items the caller cannot grant on
+- item shape on that view: `id` and `type` always present; `requires_explicit_entry` and `string` (`title`, `language_tag`) only when the caller's aggregated `can_view_generated` is at least `info` (title and language_tag moved under `string`)
+- include ancestor source groups the caller cannot grant as, with required `source_group.current_user_can_grant_group_access`
+- fix `GET /groups/{group_id}/granted_permissions` 500 when the caller can grant on more than 65535 groups
+
 ## [v2.69.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.68.2...v2.69.0) - 2026-12-03
 
 - allow `can_watch` `result` on `PUT /groups/{source_group_id}/permissions/{group_id}/{item_id}` when the same grant's `can_view` is at least `info` (`answer` and `answer_with_grant` still require `content`)
