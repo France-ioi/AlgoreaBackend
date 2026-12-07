@@ -205,7 +205,7 @@ Feature: Get permissions granted to a group
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "enter", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
           "is_owner": false,
-          "can_request_help_to": 25
+          "can_request_help_to": "25"
         },
         "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
       },
@@ -361,7 +361,7 @@ Feature: Get permissions granted to a group
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "enter", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
           "is_owner": false,
-          "can_request_help_to": 25
+          "can_request_help_to": "25"
         },
         "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
       },
