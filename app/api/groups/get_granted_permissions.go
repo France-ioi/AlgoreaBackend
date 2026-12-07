@@ -208,7 +208,16 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 	// Used to be a subquery, but it failed with MySQL-8.0.26 due to obscure bugs introduced in this version.
 	// It works when doing the query first and using the result in the second query.
 	// See commit 5a25fbded8134c93c72dc853f72071943a1bd24c
-	managedGroupsWithCanGrantGroupAccessIDs := user.GetManagedGroupsWithCanGrantGroupAccessIDs(store)
+	// Only ancestors of {group_id} are loaded: binding every group the user can grant on
+	// exceeds MySQL's limit of 65535 placeholders per statement (Error 1390) for managers of large groups.
+	var grantableAncestorIDs []int64
+	service.MustNotBeError(store.ActiveGroupAncestors().ManagedByUser(user).
+		Joins(`
+			JOIN groups_ancestors_active AS target_group_ancestors
+				ON target_group_ancestors.ancestor_group_id = groups_ancestors_active.child_group_id AND
+					target_group_ancestors.child_group_id = ?`, groupID).
+		Where("group_managers.can_grant_group_access").
+		Pluck("DISTINCT groups_ancestors_active.child_group_id", &grantableAncestorIDs).Error())
 
 	var sourceGroupsQuery, groupsQuery *database.DB
 	if forDescendants {
@@ -223,9 +232,16 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 		// The caller holds grant group access on {group_id}, hence on all its descendants,
 		// so descendant source groups need no extra filtering.
 		sourceGroupsQuery = store.Groups().
+			Joins(`
+				LEFT JOIN groups_ancestors_active AS strict_descendancy
+					ON strict_descendancy.ancestor_group_id = ? AND
+						strict_descendancy.child_group_id = groups.id AND NOT strict_descendancy.is_self`, groupID).
 			Where("groups.type != 'User'").
 			Where("id IN ?", ancestorsAndDescendantsQuery.SubQuery()).
-			Select("groups.id, groups.name, groups.id IN (?) AS current_user_can_grant_group_access", managedGroupsWithCanGrantGroupAccessIDs)
+			Select(`
+				groups.id, groups.name,
+				groups.id IN (?) OR strict_descendancy.child_group_id IS NOT NULL AS current_user_can_grant_group_access`,
+				grantableAncestorIDs)
 
 		groupsQuery = store.Groups().
 			Joins("JOIN groups_ancestors_active ON groups_ancestors_active.child_group_id = groups.id").
@@ -238,7 +254,7 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 			Joins("JOIN `groups` ON groups.id = ancestor_group_id").
 			Where("groups.type != 'User'").
 			Select("groups.id, groups.name, groups.id IN (?) AS current_user_can_grant_group_access",
-				managedGroupsWithCanGrantGroupAccessIDs)
+				grantableAncestorIDs)
 
 		groupsQuery = store.Groups().
 			Joins("JOIN groups_ancestors_active ON groups_ancestors_active.ancestor_group_id = groups.id").
