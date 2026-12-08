@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.70.1](https://github.com/France-ioi/AlgoreaBackend/compare/v2.70.0...v2.70.1) - 2026-12-08
+
+- return `permissions.can_request_help_to` as a JSON string (nullable int64) on `GET /groups/{group_id}/granted_permissions`, instead of a JSON number
+
 ## [v2.70.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.69.0...v2.70.0) - 2026-12-07
 
 - `GET /groups/{group_id}/granted_permissions` returns every non-empty `group_membership` grant for the view's source and target groups, including items the caller cannot grant on
