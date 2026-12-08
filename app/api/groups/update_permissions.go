@@ -88,6 +88,10 @@ type managerGeneratedPermissions struct {
 //	---
 //	summary: Update permissions
 //	description: Let a manager of a group give/withdraw permissions on an item to a group.
+//		The response is `updated` whether the grant was inserted, updated, or deleted.
+//		A `group_membership` grant that gives nothing is deleted, including when the request changed nothing.
+//		It gives nothing when every level is `none`, the group is not owner, cannot make sessions official,
+//		has no help group, and can never enter (`can_enter_from` after `9999-01-01`). `can_enter_until` does not keep it.
 //
 //		* The user giving the access must be a manager (with `can_grant_group_access` permission)
 //			of `{source_group_id}` which should be an ancestor of the `{group_id}`.
@@ -211,6 +215,13 @@ func (srv *Service) updatePermissions(responseWriter http.ResponseWriter, httpRe
 			}
 
 			savePermissionsIntoDB(groupID, itemID, sourceGroupID, dataMap, store)
+		}
+
+		// Runs even when nothing changed, so an already-empty stored grant can be removed.
+		// The delete trigger queues the group/item pair. Removing a grant never makes an item visible,
+		// so results propagation is not scheduled here.
+		if store.PermissionsGranted().DeleteEmptyGroupMembershipGrant(groupID, itemID, sourceGroupID) {
+			store.SchedulePermissionsPropagation()
 		}
 		return nil
 	})

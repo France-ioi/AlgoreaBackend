@@ -78,9 +78,23 @@ Feature: Change can_watch of a granted permission depending on its can_view
     | content  | result            | {"can_view":"info"}                          | info     | result    |
     | content  | answer            | {"can_view":"info"}                          | info     | result    |
     | content  | answer_with_grant | {"can_view":"info"}                          | info     | result    |
-    | content  | answer            | {"can_view":"none"}                          | none     | none      |
-    | content  | result            | {"can_view":"none"}                          | none     | none      |
-    | info     | result            | {"can_view":"none","can_watch":"result"}     | none     | none      |
+
+  Scenario Outline: Lowering can_view to none deletes the grant
+    Given I am the user with id "21"
+    And the database table "permissions_granted" also has the following rows:
+      | group_id | item_id | can_view   | can_watch   | origin           | source_group_id | latest_update_at    |
+      | 23       | 102     | <old_view> | <old_watch> | group_membership | 25              | 2019-05-30 11:00:00 |
+    When I send a PUT request to "/groups/25/permissions/23/102" with the following body:
+    """
+    <json>
+    """
+    Then the response should be "updated"
+    And the table "permissions_granted" at source_group_id "25" should be empty
+  Examples:
+    | old_view | old_watch | json                                     |
+    | content  | answer    | {"can_view":"none"}                      |
+    | content  | result    | {"can_view":"none"}                      |
+    | info     | result    | {"can_view":"none","can_watch":"result"} |
 
   Scenario Outline: Raising can_watch is refused when the view level of the grant is too low
     Given I am the user with id "21"

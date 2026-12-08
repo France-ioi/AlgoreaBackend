@@ -91,7 +91,10 @@ type grantedPermissionsViewScannedRow struct {
 //	summary: View granted permissions
 //	description:
 //		List all permissions granted to a group and its ancestors or to its descendants
-//		(only non-empty permissions with the `group_membership` origin).
+//		(only `group_membership` grants that give something).
+//		A grant gives something when a level is not `none`, the group is owner, it can make sessions official,
+//		it has a help group, or it may enter (`can_enter_from` at or before `9999-01-01`).
+//		A grant whose only content is a help group is listed. A grant whose only content is `can_enter_until` is not.
 //		Permissions are listed whatever the current user's rights on the items are.
 //
 //
@@ -270,10 +273,7 @@ func (srv *Service) getGrantedPermissions(responseWriter http.ResponseWriter, ht
 		JoinsPermissionsForGroupToItems(user.GroupID).
 		Where("origin = 'group_membership'").
 		JoinsUserAndDefaultItemStrings(user).
-		Where(`
-			can_view != 'none' OR can_grant_view != 'none' OR can_watch != 'none' OR can_edit != 'none' OR
-			can_make_session_official OR is_owner OR
-			can_enter_from != '9999-12-31 23:59:59' OR can_enter_until != '9999-12-31 23:59:59'`).
+		Where("NOT ("+database.GroupMembershipGrantIsEmptySQL+")").
 		Select(`
 			target_group.id AS group__id, target_group.name AS group__name,
 			source_group.id AS source_group__id, source_group.name AS source_group__name,

@@ -37,3 +37,7 @@ _Avoid_: manage a permission, edit a grant
 **Can request help to**:
 The group a grantee may open a forum thread toward for an item. Absent (NULL) means no such right.
 _Avoid_: helper group id, request-help target
+
+**Empty grant**:
+A granted permission that gives nothing: no view, grant-view, watch, or edit level, not owner, cannot make sessions official, no help group, and never allowed to enter. Empty grants are not kept.
+_Avoid_: none permission, zero grant, revoked row
