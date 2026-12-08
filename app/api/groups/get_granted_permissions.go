@@ -37,7 +37,7 @@ type grantedPermissionsViewResultPermissions struct {
 	// required: true
 	CanEnterUntil database.Time `json:"can_enter_until"`
 	// required: true
-	CanRequestHelpTo *int64 `json:"can_request_help_to"`
+	CanRequestHelpTo *int64 `json:"can_request_help_to,string"`
 }
 
 type grantedPermissionsViewResultItemString struct {

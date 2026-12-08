@@ -33,3 +33,7 @@ _Avoid_: giver group, granting group
 **Grant group access**:
 A manager's right to give item permissions to the members of a group. Held on a group, it is also held on that group's descendants.
 _Avoid_: manage a permission, edit a grant
+
+**Can request help to**:
+The group a grantee may open a forum thread toward for an item. Absent (NULL) means no such right.
+_Avoid_: helper group id, request-help target
