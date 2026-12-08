@@ -4,7 +4,7 @@ Keeps group hierarchies, permission cascades, and result aggregates consistent.
 
 ## Types
 
-1. **Permissions** — group relation / grant changes → `permissions_generated` via `PermissionGrantedStore.computeAllAccess()`
+1. **Permissions** — group relation / grant changes → `permissions_generated` via `PermissionGrantedStore.computeAllAccess()`. Deleting an empty `group_membership` grant (ADR 0004) queues the group/item pair through `after_delete_permissions_granted`. The update-permissions service schedules that permissions run and does not schedule results propagation: removing a grant never makes an item visible.
 2. **Results** — new/updated results, item relation changes → aggregate up the item tree, unlock dependencies via `ResultStore.propagate()`
 
 ## Scheduling

@@ -134,7 +134,6 @@ Feature: Change item access rights for a group
   Examples:
     | json                                       | can_enter_from      | can_enter_until     |
     | {"can_enter_from":"2019-05-30T11:00:00Z"}  | 2019-05-30 11:00:00 | 9999-12-31 23:59:59 |
-    | {"can_enter_until":"2019-05-30T11:00:00Z"} | 9999-12-31 23:59:59 | 2019-05-30 11:00:00 |
 
   Scenario Outline: Update an existing permissions_granted row
     Given I am the user with id "21"

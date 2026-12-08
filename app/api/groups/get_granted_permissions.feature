@@ -159,6 +159,17 @@ Feature: Get permissions granted to a group
         "item": {"id": "104", "type": "Chapter"},
         "permissions": {
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
+          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
+          "is_owner": false,
+          "can_request_help_to": "25"
+        },
+        "source_group": {"id": "10", "name": "Other", "current_user_can_grant_group_access": false}
+      },
+      {
+        "group": {"id": "25", "name": "some class"},
+        "item": {"id": "104", "type": "Chapter"},
+        "permissions": {
+          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "result",
           "is_owner": false,
           "can_request_help_to": null
@@ -175,17 +186,6 @@ Feature: Get permissions granted to a group
           "can_request_help_to": null
         },
         "source_group": {"id": "25", "name": "some class", "current_user_can_grant_group_access": true}
-      },
-      {
-        "group": {"id": "25", "name": "some class"},
-        "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
-        "permissions": {
-          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "3999-12-31T23:59:59Z",
-          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
-          "is_owner": false,
-          "can_request_help_to": null
-        },
-        "source_group": {"id": "10", "name": "Other", "current_user_can_grant_group_access": false}
       },
       {
         "group": {"id": "10", "name": "Other"},
@@ -208,17 +208,6 @@ Feature: Get permissions granted to a group
           "can_request_help_to": "25"
         },
         "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
-      },
-      {
-        "group": {"id": "9", "name": "Class"},
-        "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
-        "permissions": {
-          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "3999-12-31T23:59:59Z",
-          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
-          "is_owner": false,
-          "can_request_help_to": null
-        },
-        "source_group": {"id": "25", "name": "some class", "current_user_can_grant_group_access": true}
       },
       {
         "group": {"id": "10", "name": "Other"},
@@ -315,6 +304,17 @@ Feature: Get permissions granted to a group
         "item": {"id": "104", "type": "Chapter"},
         "permissions": {
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
+          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
+          "is_owner": false,
+          "can_request_help_to": "25"
+        },
+        "source_group": {"id": "10", "name": "Other", "current_user_can_grant_group_access": true}
+      },
+      {
+        "group": {"id": "25", "name": "some class"},
+        "item": {"id": "104", "type": "Chapter"},
+        "permissions": {
+          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
           "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "result",
           "is_owner": false,
           "can_request_help_to": null
@@ -331,17 +331,6 @@ Feature: Get permissions granted to a group
           "can_request_help_to": null
         },
         "source_group": {"id": "25", "name": "some class", "current_user_can_grant_group_access": true}
-      },
-      {
-        "group": {"id": "25", "name": "some class"},
-        "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
-        "permissions": {
-          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "3999-12-31T23:59:59Z",
-          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
-          "is_owner": false,
-          "can_request_help_to": null
-        },
-        "source_group": {"id": "10", "name": "Other", "current_user_can_grant_group_access": true}
       },
       {
         "group": {"id": "10", "name": "Other"},
@@ -364,17 +353,6 @@ Feature: Get permissions granted to a group
           "can_request_help_to": "25"
         },
         "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
-      },
-      {
-        "group": {"id": "9", "name": "Class"},
-        "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
-        "permissions": {
-          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "3999-12-31T23:59:59Z",
-          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
-          "is_owner": false,
-          "can_request_help_to": null
-        },
-        "source_group": {"id": "25", "name": "some class", "current_user_can_grant_group_access": true}
       },
       {
         "group": {"id": "10", "name": "Other"},
@@ -543,15 +521,15 @@ Feature: Get permissions granted to a group
         "source_group": {"id": "25", "name": "some class", "current_user_can_grant_group_access": true}
       },
       {
-        "group": {"id": "25", "name": "some class"},
+        "group": {"id": "10", "name": "Other"},
         "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
         "permissions": {
-          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "3999-12-31T23:59:59Z",
-          "can_grant_view": "none", "can_make_session_official": false, "can_view": "none", "can_watch": "none",
+          "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
+          "can_grant_view": "none", "can_make_session_official": true, "can_view": "none", "can_watch": "none",
           "is_owner": false,
           "can_request_help_to": null
         },
-        "source_group": {"id": "10", "name": "Other", "current_user_can_grant_group_access": false}
+        "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
       }
     ]
     """
@@ -622,21 +600,21 @@ Feature: Get permissions granted to a group
 
   Scenario: Paging starts from a row whose source group the caller cannot grant as
     Given I am the user with id "21"
-    When I send a GET request to "/groups/25/granted_permissions?from.source_group.id=10&from.group.id=25&from.item.id=101&limit=1"
+    When I send a GET request to "/groups/25/granted_permissions?from.source_group.id=10&from.group.id=25&from.item.id=103&limit=1"
     Then the response code should be 200
     And the response body should be, in JSON:
     """
     [
       {
-        "group": {"id": "10", "name": "Other"},
-        "item": {"id": "101", "requires_explicit_entry": false, "string": {"language_tag": "en", "title": "Task A"}, "type": "Task"},
+        "group": {"id": "25", "name": "some class"},
+        "item": {"id": "103", "type": "Chapter"},
         "permissions": {
           "can_edit": "none", "can_enter_from": "9999-12-31T23:59:59Z", "can_enter_until": "9999-12-31T23:59:59Z",
-          "can_grant_view": "none", "can_make_session_official": true, "can_view": "none", "can_watch": "none",
+          "can_grant_view": "none", "can_make_session_official": false, "can_view": "content", "can_watch": "none",
           "is_owner": false,
           "can_request_help_to": null
         },
-        "source_group": {"id": "26", "name": "other class", "current_user_can_grant_group_access": true}
+        "source_group": {"id": "25", "name": "some class", "current_user_can_grant_group_access": true}
       }
     ]
     """
