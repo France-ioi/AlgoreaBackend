@@ -82,14 +82,11 @@ Leave the rest of the file untouched.
 
 ## 7. Commit, tag and push
 
-The release command, with the real version:
+Run this command, with the real version. Approval of the proposal in step 5 is the go-ahead: do not show the command for the user to run, and do not wait for another confirmation.
 
 ```bash
 VERSION=X.Y.Z; git add CHANGELOG.md && git commit -m "Release $VERSION" && git tag -a -m "Release v$VERSION" v$VERSION && git push origin v$VERSION && git push origin master
 ```
-
-- **Interactive**: show it, explain it commits the changelog, creates the annotated tag and pushes both, and tell the user they can either run it or reply **"do it"**. On "do it", run exactly this command, nothing else.
-- **Auto mode**: run it.
 
 If any part fails, stop and report the output; leave recovery (retries, tag deletion, force pushes) to the user.
 
