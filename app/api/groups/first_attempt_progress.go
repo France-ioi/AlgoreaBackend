@@ -128,15 +128,16 @@ func firstAttemptAnchors(store *database.DataStore, rootIDs []int64) map[int64]i
 }
 
 // firstAttemptsCTE returns a recursive CTE named `first_attempts` (participant_id, item_id, attempt_id)
-// giving the selected first attempt of each participant (from the `participants` subquery having an `id` column)
-// on each item of the tree. Rows having a NULL attempt_id mean that the participant has no first-attempt result.
-func firstAttemptsCTE(participants any, nodes []firstAttemptItemNode) any {
+// giving the selected first attempt of each participant on each item of the tree.
+// The participants are given by a subquery having an `id` column, bound to the only `?` placeholder of the CTE.
+// Rows having a NULL attempt_id mean that the participant has no first-attempt result.
+func firstAttemptsCTE(nodes []firstAttemptItemNode) string {
 	encodedNodes, err := json.Marshal(nodes)
 	service.MustNotBeError(err)
 	itemTree := `JSON_TABLE('` + string(encodedNodes) + `', "$[*]" COLUMNS(
 		id BIGINT PATH "$.id", parent_id BIGINT PATH "$.parent_id", anchor_id BIGINT PATH "$.anchor_id"))`
 
-	return gorm.Expr(`
+	return `
 		first_attempts (participant_id, item_id, attempt_id) AS (
 			SELECT participants.id, item_tree.id, (`+
 		firstAttemptOfItemUnderAttemptSQL("participants.id", "item_tree.id", "first_attempt_on_anchor.attempt_id")+`)
@@ -152,7 +153,7 @@ func firstAttemptsCTE(participants any, nodes []firstAttemptItemNode) any {
 			FROM first_attempts
 			JOIN `+itemTree+` AS item_tree ON item_tree.parent_id = first_attempts.item_id
 			WHERE first_attempts.attempt_id IS NOT NULL
-		)`, participants)
+		)`
 }
 
 // firstAttemptOfItemUnderAttemptSQL selects the lowest attempt of the participant having a result on the item
@@ -169,9 +170,10 @@ func firstAttemptOfItemUnderAttemptSQL(participantColumn, itemColumn, parentAtte
 }
 
 // firstAttemptsSubQuery returns the content of the `first_attempts` CTE as a subquery.
-func firstAttemptsSubQuery(participants any, nodes []firstAttemptItemNode) any {
-	return gorm.Expr("(WITH RECURSIVE ? SELECT participant_id, item_id, attempt_id FROM first_attempts)",
-		firstAttemptsCTE(participants, nodes))
+func firstAttemptsSubQuery(store *database.DataStore, participants any, nodes []firstAttemptItemNode) any {
+	return store.Raw(
+		"WITH RECURSIVE "+firstAttemptsCTE(nodes)+" SELECT participant_id, item_id, attempt_id FROM first_attempts",
+		participants).SubQuery()
 }
 
 // joinFirstAttemptResults joins the first-attempt result (as `first_attempt_result`)

@@ -203,7 +203,7 @@ func (srv *Service) getTeamProgress(responseWriter http.ResponseWriter, httpRequ
 						first_attempt_result.attempt_id AS attempt_id`).
 					Joins(`JOIN items ON items.id IN (SELECT id FROM ? AS item_ids)`, itemsSubQuery),
 				firstAttemptsSubQuery(
-					store.Groups().Select("id").Where("id IN (?)", teamIDs).SubQuery(),
+					store, store.Groups().Select("id").Where("id IN (?)", teamIDs).SubQuery(),
 					progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder)),
 				"groups.id",
 			).

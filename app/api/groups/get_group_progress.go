@@ -105,6 +105,18 @@ type groupGroupProgressResponseTableCell struct {
 //			type: integer
 //			maximum: 20
 //			default: 10
+//		- name: attempt_view
+//			description: >
+//				`best` (default): for each "end-member", the result with the best score across all the attempts counts.
+//
+//				`first`: for each "end-member", only the first-attempt result counts
+//				(see `groupUserProgressFirstAttemptResponseTableCell` for the definition of the first attempt);
+//				the time spent of an "end-member" is then the time of the first-attempt result
+//				(from its `started_at` to its `validated_at` or now).
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
 //			description: >
@@ -137,6 +149,11 @@ func (srv *Service) getGroupProgress(responseWriter http.ResponseWriter, httpReq
 		return service.ErrInvalidRequest(err)
 	}
 
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
+	}
+
 	if !user.CanWatchGroupMembers(store, groupID) {
 		return service.ErrAPIInsufficientAccessRights
 	}
@@ -151,7 +168,7 @@ func (srv *Service) getGroupProgress(responseWriter http.ResponseWriter, httpReq
 
 	// Preselect item IDs since we want to use them twice (for end members stats and for final stats)
 	// There should not be many of them
-	orderedItemIDListWithDuplicates, uniqueItemIDs, _, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
+	orderedItemIDListWithDuplicates, uniqueItemIDs, itemOrder, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
 
 	// Preselect IDs of groups for that we will calculate the final stats.
 	// All the "end members" are descendants of these groups.
@@ -189,13 +206,57 @@ func (srv *Service) getGroupProgress(responseWriter http.ResponseWriter, httpReq
 		Where("child_group_type = 'Team' OR child_group_type = 'User'").
 		Group("child_group_id")
 
-	endMembersStats := store.Raw(`
+	var endMembersStats *database.DB
+	if attemptSelection == FirstAttempt {
+		endMembersStats = joinFirstAttemptResults(
+			store.Raw(`
+				SELECT
+					end_members.id,
+					items.id AS item_id, `+firstAttemptResultFields+`
+				FROM ? AS end_members`, endMembers.SubQuery()).
+				Joins("JOIN ? AS items", itemsSubQuery),
+			firstAttemptsSubQuery(
+				store, endMembers.SubQuery(),
+				progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder)),
+			"end_members.id",
+		)
+	} else {
+		endMembersStats = bestEndMembersStats(store, endMembers, itemsSubQuery)
+	}
+
+	var result []*groupGroupProgressResponseTableCell
+	// It still takes more than 2 minutes to complete on large data sets
+	scanAndBuildProgressResults(
+		store.ActiveGroupAncestors().
+			Select(`
+				groups_ancestors_active.ancestor_group_id AS group_id,
+				member_stats.item_id,
+				AVG(member_stats.score) AS average_score,
+				AVG(member_stats.validated) AS validation_rate,
+				AVG(member_stats.hints_requested) AS avg_hints_requested,
+				AVG(member_stats.submissions) AS avg_submissions,
+				AVG(member_stats.time_spent) AS avg_time_spent`).
+			Joins("JOIN ? AS member_stats ON member_stats.id = groups_ancestors_active.child_group_id", endMembersStats.SubQuery()).
+			Where("groups_ancestors_active.ancestor_group_id IN (?)", ancestorGroupIDs).
+			Group("groups_ancestors_active.ancestor_group_id, member_stats.item_id").
+			Order(gorm.Expr(
+				"FIELD(groups_ancestors_active.ancestor_group_id"+strings.Repeat(", ?", len(ancestorGroupIDs))+")",
+				ancestorGroupIDs...)),
+		orderedItemIDListWithDuplicates, len(uniqueItemIDs), &result,
+	)
+
+	render.Respond(responseWriter, httpRequest, result)
+	return nil
+}
+
+func bestEndMembersStats(store *database.DataStore, endMembers *database.DB, itemsSubQuery any) *database.DB {
+	return store.Raw(`
 		SELECT
 			end_members.id,
 			items.id AS item_id,
 			IFNULL(result_with_best_score.score, 0) AS score,
 			IFNULL(result_with_best_score.validated, 0) AS validated,
-			IFNULL(result_with_best_score.hints_cached, 0) AS hints_cached,
+			IFNULL(result_with_best_score.hints_cached, 0) AS hints_requested,
 			IFNULL(result_with_best_score.submissions, 0) AS submissions,
 			IF(result_with_best_score.participant_id IS NULL,
 				0,
@@ -218,30 +279,6 @@ func (srv *Service) getGroupProgress(responseWriter http.ResponseWriter, httpReq
 				ORDER BY participant_id, item_id, score_computed DESC, score_obtained_at
 				LIMIT 1
 			) AS result_with_best_score ON 1`)
-
-	var result []*groupGroupProgressResponseTableCell
-	// It still takes more than 2 minutes to complete on large data sets
-	scanAndBuildProgressResults(
-		store.ActiveGroupAncestors().
-			Select(`
-				groups_ancestors_active.ancestor_group_id AS group_id,
-				member_stats.item_id,
-				AVG(member_stats.score) AS average_score,
-				AVG(member_stats.validated) AS validation_rate,
-				AVG(member_stats.hints_cached) AS avg_hints_requested,
-				AVG(member_stats.submissions) AS avg_submissions,
-				AVG(member_stats.time_spent) AS avg_time_spent`).
-			Joins("JOIN ? AS member_stats ON member_stats.id = groups_ancestors_active.child_group_id", endMembersStats.SubQuery()).
-			Where("groups_ancestors_active.ancestor_group_id IN (?)", ancestorGroupIDs).
-			Group("groups_ancestors_active.ancestor_group_id, member_stats.item_id").
-			Order(gorm.Expr(
-				"FIELD(groups_ancestors_active.ancestor_group_id"+strings.Repeat(", ?", len(ancestorGroupIDs))+")",
-				ancestorGroupIDs...)),
-		orderedItemIDListWithDuplicates, len(uniqueItemIDs), &result,
-	)
-
-	render.Respond(responseWriter, httpRequest, result)
-	return nil
 }
 
 func preselectIDsOfVisibleItems(store *database.DataStore, itemParentIDs []int64, user *database.User) (

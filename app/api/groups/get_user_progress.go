@@ -210,15 +210,14 @@ func (srv *Service) getUserProgress(responseWriter http.ResponseWriter, httpRequ
 		scanAndBuildProgressResults(
 			joinUserFirstAttemptResults(
 				store.Raw(`
-					WITH RECURSIVE ?
+					WITH RECURSIVE `+firstAttemptsCTE(
+					progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder))+`
 					SELECT STRAIGHT_JOIN
 						items.id AS item_id,
 						users.group_id AS group_id, `+firstAttemptResultFields+`,
 						first_attempt_result.attempt_id AS attempt_id
 					FROM JSON_TABLE('[`+userIDsList+`]', "$[*]" COLUMNS(group_id BIGINT PATH "$")) AS users`,
-					firstAttemptsCTE(
-						usersAndTheirTeamsSubQuery(userIDsList),
-						progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder))).
+					usersAndTheirTeamsSubQuery(userIDsList)).
 					Joins("JOIN ? AS items", itemsSubQuery),
 				"users.group_id",
 			).
