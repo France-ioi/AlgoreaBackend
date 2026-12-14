@@ -47,6 +47,17 @@ type groupUserProgressResponseTableCell struct {
 	TimeSpent int32 `json:"time_spent"`
 }
 
+// A cell of `groupUserProgress` with `attempt_view=first`.
+//
+// For each item, the first attempt is the lowest attempt id of the participant on the nearest
+// ancestor-or-self of the parent item allowing multiple attempts, and the results of child items
+// are taken under that parent attempt (or under the lowest attempt created on the child from it).
+// If the participant has no result under the first parent attempt, the cell is empty
+// even if a later attempt has a result. Note that this is the lowest attempt id,
+// not the attempt order shown to users (which is based on start times).
+// The score, validation, hints, submissions, activity and time spent are those of the first-attempt result.
+// For each user, the first-attempt results of the user and of his teams are considered, the one started first is used.
+//
 // swagger:model groupUserProgressFirstAttemptResponseTableCell
 type groupUserProgressFirstAttemptResponseTableCell struct {
 	groupUserProgressResponseTableCell `json:",squash"`
@@ -106,9 +117,21 @@ type groupUserProgressFirstAttemptResponseTableCell struct {
 //			type: integer
 //			maximum: 1000
 //			default: 500
+//		- name: attempt_view
+//			description: >
+//				`best` (default): for each user, the result with the best score across all the attempts counts.
+//
+//				`first`: only the first attempt of each participant counts (see `groupUserProgressFirstAttemptResponseTableCell`),
+//				and the response cells get an `attempt_id`.
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
-//			description: OK. Success response with users progress on items
+//			description: >
+//				OK. Success response with users progress on items
+//				(cells are `groupUserProgressFirstAttemptResponseTableCell` when `attempt_view=first`)
 //			schema:
 //				type: array
 //				items:
@@ -124,82 +147,17 @@ type groupUserProgressFirstAttemptResponseTableCell struct {
 //		"500":
 //			"$ref": "#/responses/internalErrorResponse"
 func (srv *Service) getUserProgress(responseWriter http.ResponseWriter, httpRequest *http.Request) error {
-	return srv.serveUserProgress(responseWriter, httpRequest, BestAttempts)
-}
-
-// swagger:operation GET /groups/{group_id}/user-progress/first-attempt groups groupUserProgressFirstAttempt
-//
-//	---
-//	summary: Get group progress for users (first attempt only)
-//	description: >
-//						 Same as `groupUserProgress` (same restrictions, parameters and pagination),
-//						 but only the first attempt of each participant counts.
-//
-//
-//						 For each item, the first attempt is the lowest attempt id of the participant on the nearest
-//						 ancestor-or-self of the parent item allowing multiple attempts, and the results of child items
-//						 are taken under that parent attempt (or under the lowest attempt created on the child from it).
-//						 If the participant has no result under the first parent attempt, the cell is empty
-//						 even if a later attempt has a result. Note that this is the lowest attempt id,
-//						 not the attempt order shown to users (which is based on start times).
-//
-//
-//						 For each user, the first-attempt results of the user and of his teams are considered,
-//						 the one started first is used.
-//	parameters:
-//		- name: group_id
-//			in: path
-//			type: integer
-//			format: int64
-//			required: true
-//		- name: parent_item_ids
-//			required: true
-//			in: query
-//			type: array
-//			items:
-//				type: integer
-//				format: int64
-//		- name: from.id
-//			description: Start the page from the user next to the user with `groups.id`=`{from.id}`
-//			in: query
-//			type: integer
-//			format: int64
-//		- name: limit
-//			description: Display results for the first N users (sorted by `groups.name`)
-//			in: query
-//			type: integer
-//			maximum: 1000
-//			default: 500
-//	responses:
-//		"200":
-//			description: OK. Success response with users first-attempt progress on items
-//			schema:
-//				type: array
-//				items:
-//					"$ref": "#/definitions/groupUserProgressFirstAttemptResponseTableCell"
-//		"400":
-//			"$ref": "#/responses/badRequestResponse"
-//		"401":
-//			"$ref": "#/responses/unauthorizedResponse"
-//		"403":
-//			"$ref": "#/responses/forbiddenResponse"
-//		"408":
-//			"$ref": "#/responses/requestTimeoutResponse"
-//		"500":
-//			"$ref": "#/responses/internalErrorResponse"
-func (srv *Service) getUserProgressFirstAttempt(responseWriter http.ResponseWriter, httpRequest *http.Request) error {
-	return srv.serveUserProgress(responseWriter, httpRequest, FirstAttempt)
-}
-
-func (srv *Service) serveUserProgress(
-	responseWriter http.ResponseWriter, httpRequest *http.Request, attemptSelection ProgressAttemptSelection,
-) error {
 	user := srv.GetUser(httpRequest)
 	store := srv.GetStore(httpRequest)
 
 	groupID, err := service.ResolveURLQueryPathInt64Field(httpRequest, "group_id")
 	if err != nil {
 		return service.ErrInvalidRequest(err)
+	}
+
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
 	}
 
 	if !user.CanWatchGroupMembers(store, groupID) {

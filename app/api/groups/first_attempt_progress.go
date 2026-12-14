@@ -2,6 +2,8 @@ package groups
 
 import (
 	"encoding/json"
+	"errors"
+	"net/http"
 
 	"github.com/jinzhu/gorm"
 
@@ -20,6 +22,27 @@ const (
 	// with descendant results taken under that parent attempt (never falling back to a later attempt).
 	FirstAttempt
 )
+
+const attemptViewParameter = "attempt_view"
+
+// resolveProgressAttemptSelection reads the optional `attempt_view` query parameter (`best` by default, or `first`).
+func resolveProgressAttemptSelection(httpRequest *http.Request) (ProgressAttemptSelection, error) {
+	if !service.URLQueryPathHasField(httpRequest, attemptViewParameter) {
+		return BestAttempts, nil
+	}
+	attemptView, err := service.ResolveURLQueryGetStringField(httpRequest, attemptViewParameter)
+	if err != nil {
+		return BestAttempts, service.ErrInvalidRequest(err)
+	}
+	switch attemptView {
+	case "best":
+		return BestAttempts, nil
+	case "first":
+		return FirstAttempt, nil
+	default:
+		return BestAttempts, service.ErrInvalidRequest(errors.New("wrong value for attempt_view (should be one of: best, first)"))
+	}
+}
 
 // firstAttemptItemNode is an item of the tree along which first attempts are selected.
 // Roots have an anchor (their nearest ancestor-or-self allowing multiple attempts, or themselves),
