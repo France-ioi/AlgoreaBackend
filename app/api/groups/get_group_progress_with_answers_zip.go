@@ -55,9 +55,11 @@ type GroupProgressZIPMeta struct {
 }
 
 type progressZIPSubtreeItem struct {
-	ItemID    int64
-	DirPath   string
-	IsChapter bool
+	ItemID int64
+	// 0 for parent items
+	ParentItemID int64
+	DirPath      string
+	IsChapter    bool
 }
 
 type progressZIPItemInfo struct {
@@ -146,6 +148,18 @@ type progressZIPItemChild struct {
 //			items:
 //				type: integer
 //				format: int64
+//		- name: attempt_view
+//			description: >
+//				`best` (default): the data and `group_progress.csv` use the best result across all the attempts,
+//				and all the submissions are exported.
+//
+//				`first`: only the first-attempt results (see `groupUserProgressFirstAttemptResponseTableCell`)
+//				and their submissions are exported (an item below the parent items gets its first attempt under the one
+//				of the item it is exported under), and the file name ends with `-first_attempt`.
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
 //			description: OK. Success response with users progress and answers on items
@@ -173,6 +187,11 @@ func (srv *Service) getGroupProgressWithAnswersZIP(responseWriter http.ResponseW
 		return service.ErrInvalidRequest(err)
 	}
 
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
+	}
+
 	if !user.CanWatchGroupMembers(store, groupID) {
 		return service.ErrAPIInsufficientAccessRights
 	}
@@ -184,7 +203,7 @@ func (srv *Service) getGroupProgressWithAnswersZIP(responseWriter http.ResponseW
 	// service.MustNotBeError and recovered by AppHandler) yields a clean error response
 	// instead of a 200 with a truncated archive.
 	zipBuffer := &bytes.Buffer{}
-	meta, err := GenerateGroupProgressWithAnswersZIP(zipBuffer, store, user, groupID, itemParentIDs)
+	meta, err := GenerateGroupProgressWithAnswersZIP(zipBuffer, store, user, groupID, itemParentIDs, attemptSelection)
 	if errors.Is(err, ErrTooManyProgressZIPEntries) {
 		return service.ErrInvalidRequest(err)
 	}
@@ -203,14 +222,15 @@ func (srv *Service) getGroupProgressWithAnswersZIP(responseWriter http.ResponseW
 // Internal DB failures are raised via service.MustNotBeError (panic); wrap with recover when needed.
 func GenerateGroupProgressWithAnswersZIP(
 	writer io.Writer, store *database.DataStore, user *database.User, groupID int64, itemParentIDs []int64,
+	attemptSelection ProgressAttemptSelection,
 ) (GroupProgressZIPMeta, error) {
 	itemParentIDsString := make([]string, len(itemParentIDs))
 	for i, id := range itemParentIDs {
 		itemParentIDsString[i] = strconv.FormatInt(id, 10)
 	}
 	filename := fmt.Sprintf(
-		"groups_progress_with_answers_for_group-%d-and_child_items_of-%s.zip",
-		groupID, strings.Join(itemParentIDsString, "-"),
+		"groups_progress_with_answers_for_group-%d-and_child_items_of-%s%s.zip",
+		groupID, strings.Join(itemParentIDsString, "-"), progressExportFilenameSuffix(attemptSelection, "-"),
 	)
 
 	var groupName string
@@ -238,7 +258,7 @@ func GenerateGroupProgressWithAnswersZIP(
 	}
 
 	zipWriter := zip.NewWriter(writer)
-	writeProgressZIPArchive(zipWriter, store, user, itemParentIDs, groupID, subtreeItems, zipUsers)
+	writeProgressZIPArchive(zipWriter, store, user, itemParentIDs, groupID, subtreeItems, zipUsers, attemptSelection)
 	service.MustNotBeError(zipWriter.Close())
 
 	return GroupProgressZIPMeta{
@@ -295,6 +315,7 @@ func getProgressZIPParentItemTitles(
 func writeProgressZIPArchive(
 	zipWriter *zip.Writer, store *database.DataStore, user *database.User,
 	itemParentIDs []int64, groupID int64, subtreeItems []progressZIPSubtreeItem, zipUsers []progressZIPUser,
+	attemptSelection ProgressAttemptSelection,
 ) {
 	csvBuffer := &bytes.Buffer{}
 	csvWriter := csv.NewWriter(csvBuffer)
@@ -303,7 +324,7 @@ func writeProgressZIPArchive(
 		// No error check needed: WriteString on a bytes.Buffer never fails.
 		_, _ = csvBuffer.WriteString("Group name\n")
 	} else {
-		writeGroupProgressCSV(csvWriter, store, user, itemParentIDs, groupID, BestAttempts)
+		writeGroupProgressCSV(csvWriter, store, user, itemParentIDs, groupID, attemptSelection)
 		csvWriter.Flush()
 	}
 
@@ -318,12 +339,12 @@ func writeProgressZIPArchive(
 		return
 	}
 
-	writeProgressZIPContent(zipWriter, store, subtreeItems, zipUsers)
+	writeProgressZIPContent(zipWriter, store, itemParentIDs, subtreeItems, zipUsers, attemptSelection)
 }
 
 func writeProgressZIPContent(
-	zipWriter *zip.Writer, store *database.DataStore,
-	subtreeItems []progressZIPSubtreeItem, zipUsers []progressZIPUser,
+	zipWriter *zip.Writer, store *database.DataStore, itemParentIDs []int64,
+	subtreeItems []progressZIPSubtreeItem, zipUsers []progressZIPUser, attemptSelection ProgressAttemptSelection,
 ) {
 	if len(zipUsers) == 0 {
 		return
@@ -334,8 +355,19 @@ func writeProgressZIPContent(
 		subtreeItemIDs[itemIndex] = subtreeItems[itemIndex].ItemID
 	}
 
-	userProgressByGroupAndItem := getProgressZIPUserItemData(store, zipUsers, subtreeItemIDs)
-	submissionsByParticipantAndItem := getProgressZIPSubmissions(store, zipUsers, subtreeItemIDs)
+	var firstAttempts any
+	if attemptSelection == FirstAttempt {
+		userIDs := make([]string, len(zipUsers))
+		for i := range zipUsers {
+			userIDs[i] = strconv.FormatInt(zipUsers[i].GroupID, 10)
+		}
+		firstAttempts = firstAttemptsSubQuery(store,
+			gorm.Expr(`(SELECT id FROM JSON_TABLE('[`+strings.Join(userIDs, ", ")+`]', "$[*]" COLUMNS(id BIGINT PATH "$")) AS users)`),
+			progressZIPFirstAttemptTree(store, itemParentIDs, subtreeItems))
+	}
+
+	userProgressByGroupAndItem := getProgressZIPUserItemData(store, zipUsers, subtreeItemIDs, firstAttempts)
+	submissionsByParticipantAndItem := getProgressZIPSubmissions(store, zipUsers, subtreeItemIDs, firstAttempts)
 
 	for _, subtreeItem := range subtreeItems {
 		// Chapters are containers without submissions: they only exist as directories,
@@ -404,7 +436,7 @@ func buildProgressZIPVisibleSubtree(
 	subtreeItems = make([]progressZIPSubtreeItem, 0, itemCount)
 	for _, parentItemID := range itemParentIDs {
 		appendProgressZIPSubtreeItem(
-			parentItemID, 0, "", itemInfoByID, childrenByParent, visited, &subtreeItems,
+			parentItemID, 0, 0, "", itemInfoByID, childrenByParent, visited, &subtreeItems,
 		)
 	}
 
@@ -494,7 +526,7 @@ func getProgressZIPItemInfo(
 }
 
 func appendProgressZIPSubtreeItem(
-	itemID int64, childOrder int32, parentPath string, itemInfoByID map[int64]progressZIPItemInfo,
+	itemID, parentItemID int64, childOrder int32, parentPath string, itemInfoByID map[int64]progressZIPItemInfo,
 	childrenByParent map[int64][]progressZIPItemChild, visited map[int64]bool, subtreeItems *[]progressZIPSubtreeItem,
 ) {
 	if visited[itemID] {
@@ -505,16 +537,37 @@ func appendProgressZIPSubtreeItem(
 	info := itemInfoByID[itemID]
 	dirPath := parentPath + fmt.Sprintf("%d-%s-%d/", childOrder, sanitizeZIPPathSegment(info.Title, "untitled"), itemID)
 	*subtreeItems = append(*subtreeItems, progressZIPSubtreeItem{
-		ItemID:    itemID,
-		DirPath:   dirPath,
-		IsChapter: info.Type == itemTypeChapter,
+		ItemID:       itemID,
+		ParentItemID: parentItemID,
+		DirPath:      dirPath,
+		IsChapter:    info.Type == itemTypeChapter,
 	})
 
 	for _, child := range childrenByParent[itemID] {
 		appendProgressZIPSubtreeItem(
-			child.ChildItemID, child.ChildOrder, dirPath, itemInfoByID, childrenByParent, visited, subtreeItems,
+			child.ChildItemID, itemID, child.ChildOrder, dirPath, itemInfoByID, childrenByParent, visited, subtreeItems,
 		)
 	}
+}
+
+// progressZIPFirstAttemptTree builds the first-attempt item tree of the exported subtree:
+// the parent items are roots, and each other item is attached to the parent it is exported under.
+func progressZIPFirstAttemptTree(
+	store *database.DataStore, itemParentIDs []int64, subtreeItems []progressZIPSubtreeItem,
+) []firstAttemptItemNode {
+	anchors := firstAttemptAnchors(store, itemParentIDs)
+	nodes := make([]firstAttemptItemNode, 0, len(subtreeItems))
+	for index := range subtreeItems {
+		node := firstAttemptItemNode{ID: subtreeItems[index].ItemID}
+		if subtreeItems[index].ParentItemID == 0 {
+			node.AnchorID = anchors[node.ID]
+		} else {
+			parentItemID := subtreeItems[index].ParentItemID
+			node.ParentID = &parentItemID
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes
 }
 
 func sanitizeZIPPathSegment(segment, emptyFallback string) string {
@@ -549,8 +602,10 @@ func getProgressZIPUsers(store *database.DataStore, groupID int64) []progressZIP
 	return users
 }
 
+// getProgressZIPUserItemData returns the progress of users on items,
+// only from the first-attempt results when firstAttempts (a `first_attempts` subquery) is not nil.
 func getProgressZIPUserItemData(
-	store *database.DataStore, zipUsers []progressZIPUser, subtreeItemIDs []int64,
+	store *database.DataStore, zipUsers []progressZIPUser, subtreeItemIDs []int64, firstAttempts any,
 ) map[int64]map[int64]progressZIPUserItemData {
 	defaultData := progressZIPUserItemData{
 		HintsRequested: 0,
@@ -589,8 +644,20 @@ func getProgressZIPUserItemData(
 		Submissions      int32
 		TimeSpent        int32
 	}
-	service.MustNotBeError(
-		joinUserOnlyProgressResults(
+	var query *database.DB
+	if firstAttempts != nil {
+		query = joinFirstAttemptResults(
+			store.Raw(`
+				SELECT
+					items.id AS item_id,
+					users.group_id AS group_id, `+firstAttemptResultFields+`
+				FROM JSON_TABLE('[`+userIDsList+`]', "$[*]" COLUMNS(group_id BIGINT PATH "$")) AS users`).
+				Joins("JOIN ? AS items", itemsSubQuery),
+			firstAttempts,
+			"users.group_id",
+		)
+	} else {
+		query = joinUserOnlyProgressResults(
 			store.Raw(`
 				SELECT STRAIGHT_JOIN
 					items.id AS item_id,
@@ -599,8 +666,9 @@ func getProgressZIPUserItemData(
 				Joins("JOIN ? AS items", itemsSubQuery),
 			gorm.Expr("users.group_id"),
 		).
-			Group("users.group_id, items.id").
-			Scan(&progressRows).Error())
+			Group("users.group_id, items.id")
+	}
+	service.MustNotBeError(query.Scan(&progressRows).Error())
 
 	for rowIndex := range progressRows {
 		result[progressRows[rowIndex].GroupID][progressRows[rowIndex].ItemID] = progressZIPUserItemData{
@@ -668,8 +736,10 @@ func joinUserOnlyProgressResults(db *database.DB, userID any) *database.DB {
 			AND result_with_best_score.item_id = items.id`)
 }
 
+// getProgressZIPSubmissions returns the submissions of users on items,
+// only those of the first attempts when firstAttempts (a `first_attempts` subquery) is not nil.
 func getProgressZIPSubmissions(
-	store *database.DataStore, zipUsers []progressZIPUser, subtreeItemIDs []int64,
+	store *database.DataStore, zipUsers []progressZIPUser, subtreeItemIDs []int64, firstAttempts any,
 ) map[int64]map[int64][]progressZIPSubmission {
 	result := make(map[int64]map[int64][]progressZIPSubmission, len(zipUsers))
 	participantIDs := make([]int64, len(zipUsers))
@@ -686,11 +756,19 @@ func getProgressZIPSubmissions(
 		Answer        string
 		Score         *float32
 	}
-	service.MustNotBeError(store.Answers().
+	answersQuery := store.Answers().
 		WithGradings().
 		Where("answers.type = 'Submission'").
 		Where("answers.participant_id IN (?)", participantIDs).
-		Where("answers.item_id IN (?)", subtreeItemIDs).
+		Where("answers.item_id IN (?)", subtreeItemIDs)
+	if firstAttempts != nil {
+		answersQuery = answersQuery.Joins(`
+			JOIN ? AS first_attempts
+			ON first_attempts.participant_id = answers.participant_id AND
+				first_attempts.item_id = answers.item_id AND
+				first_attempts.attempt_id = answers.attempt_id`, firstAttempts)
+	}
+	service.MustNotBeError(answersQuery.
 		Order("answers.participant_id, answers.item_id, answers.created_at").
 		Select("answers.participant_id, answers.item_id, answers.id, answers.attempt_id, answers.answer, gradings.score").
 		Scan(&answers).Error())
