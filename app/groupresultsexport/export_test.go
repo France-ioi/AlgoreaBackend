@@ -248,7 +248,7 @@ func TestUploadZIP_SuccessAndFailure(t *testing.T) {
 }
 
 func TestGenerateZIP_RecoversPanic(t *testing.T) {
-	_, err := generateZIP(io.Discard, nil, &database.User{}, 1, nil)
+	_, err := generateZIP(io.Discard, nil, &database.User{}, 1, nil, groups.BestAttempts)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "panicked")
 }
@@ -274,9 +274,11 @@ func TestRun_Success(t *testing.T) {
 	filename := "groups_progress_with_answers_for_group-11-and_child_items_of-210.zip"
 	generateZIPImpl = func(
 		writer io.Writer, _ *database.DataStore, _ *database.User, groupID int64, itemParentIDs []int64,
+		attemptSelection groups.ProgressAttemptSelection,
 	) (groups.GroupProgressZIPMeta, error) {
 		assert.Equal(t, int64(11), groupID)
 		assert.Equal(t, []int64{210}, itemParentIDs)
+		assert.Equal(t, groups.BestAttempts, attemptSelection)
 		_, _ = writer.Write([]byte("PK\x03\x04fake-zip"))
 		return groups.GroupProgressZIPMeta{
 			Filename:  filename,
@@ -319,6 +321,47 @@ func TestRun_Success(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Equal(t, "210", items[0]["id"])
 	assert.Equal(t, "Chapitre 1", items[0]["title"])
+}
+
+func TestRun_ExportsTheFirstAttemptsWhenTheTokenSaysSo(t *testing.T) {
+	ctx, mock := testContextWithMockDispatcher(t)
+	tokenStr := signedGroupResultsToken(t, &payloads.GroupResultsToken{
+		UserID:      "21",
+		GroupID:     "11",
+		ItemIDs:     []string{"210"},
+		Exp:         time.Now().Add(time.Hour).Unix(),
+		AttemptView: new("first"),
+	})
+
+	oldLoad, oldGen, oldUpload := loadUserByIDImpl, generateZIPImpl, uploadZIPImpl
+	defer func() {
+		loadUserByIDImpl, generateZIPImpl, uploadZIPImpl = oldLoad, oldGen, oldUpload
+	}()
+
+	loadUserByIDImpl = func(_ *database.DataStore, _ int64) (*database.User, error) {
+		return &database.User{GroupID: 21, Login: "owner"}, nil
+	}
+	var receivedAttemptSelection groups.ProgressAttemptSelection
+	generateZIPImpl = func(
+		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64,
+		attemptSelection groups.ProgressAttemptSelection,
+	) (groups.GroupProgressZIPMeta, error) {
+		receivedAttemptSelection = attemptSelection
+		_, _ = writer.Write([]byte("PK\x03\x04fake-zip"))
+		return groups.GroupProgressZIPMeta{Filename: "f.zip", GroupName: "g"}, nil
+	}
+	uploadZIPImpl = func(context.Context, string, string, string, int64) error { return nil }
+
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+		ExportID:  "export-1",
+		Token:     tokenStr,
+		UploadURL: "https://upload.example/put",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, groups.FirstAttempt, receivedAttemptSelection)
+	events := mock.GetEvents()
+	require.Len(t, events, 1)
+	assert.Equal(t, statusSuccess, events[0].Payload["status"])
 }
 
 func TestRun_FailurePaths(t *testing.T) {
@@ -377,6 +420,17 @@ func TestRun_FailurePaths(t *testing.T) {
 				ExportID: "e", UploadURL: "https://x.example/put",
 				Token: signedGroupResultsToken(t, &payloads.GroupResultsToken{
 					UserID: "21", GroupID: "11", ItemIDs: []string{"nope"},
+					Exp: time.Now().Add(time.Hour).Unix(),
+				}),
+			},
+			expectedError: errorTokenInvalid,
+		},
+		{
+			name: "invalid attempt view in token",
+			payload: RequestedPayload{
+				ExportID: "e", UploadURL: "https://x.example/put",
+				Token: signedGroupResultsToken(t, &payloads.GroupResultsToken{
+					UserID: "21", GroupID: "11", ItemIDs: []string{"210"}, AttemptView: new("last"),
 					Exp: time.Now().Add(time.Hour).Unix(),
 				}),
 			},
@@ -544,19 +598,25 @@ func TestRun_FailurePaths(t *testing.T) {
 }
 
 func stubZIPErr(err error) zipGeneratorFunc {
-	return func(io.Writer, *database.DataStore, *database.User, int64, []int64) (groups.GroupProgressZIPMeta, error) {
+	return func(
+		io.Writer, *database.DataStore, *database.User, int64, []int64, groups.ProgressAttemptSelection,
+	) (groups.GroupProgressZIPMeta, error) {
 		return groups.GroupProgressZIPMeta{}, err
 	}
 }
 
 func stubZIPErrWithMeta(err error, meta groups.GroupProgressZIPMeta) zipGeneratorFunc {
-	return func(io.Writer, *database.DataStore, *database.User, int64, []int64) (groups.GroupProgressZIPMeta, error) {
+	return func(
+		io.Writer, *database.DataStore, *database.User, int64, []int64, groups.ProgressAttemptSelection,
+	) (groups.GroupProgressZIPMeta, error) {
 		return meta, err
 	}
 }
 
 func stubZIPOK() zipGeneratorFunc {
-	return func(writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64) (groups.GroupProgressZIPMeta, error) {
+	return func(
+		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64, _ groups.ProgressAttemptSelection,
+	) (groups.GroupProgressZIPMeta, error) {
 		_, _ = writer.Write([]byte("data"))
 		return groups.GroupProgressZIPMeta{Filename: "f.zip", GroupName: "g"}, nil
 	}
@@ -598,7 +658,7 @@ func TestRun_StatFailureAfterClose(t *testing.T) {
 		return &database.User{GroupID: 21}, nil
 	}
 	generateZIPImpl = func(
-		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64,
+		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64, _ groups.ProgressAttemptSelection,
 	) (groups.GroupProgressZIPMeta, error) {
 		file, ok := writer.(*os.File)
 		require.True(t, ok)
@@ -628,7 +688,7 @@ func TestRun_CloseError(t *testing.T) {
 		return &database.User{GroupID: 21}, nil
 	}
 	generateZIPImpl = func(
-		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64,
+		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64, _ groups.ProgressAttemptSelection,
 	) (groups.GroupProgressZIPMeta, error) {
 		file, ok := writer.(*os.File)
 		require.True(t, ok)
@@ -752,7 +812,7 @@ func TestRun_ContextCanceledAfterZIP(t *testing.T) {
 		return &database.User{GroupID: 21}, nil
 	}
 	generateZIPImpl = func(
-		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64,
+		writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64, _ groups.ProgressAttemptSelection,
 	) (groups.GroupProgressZIPMeta, error) {
 		_, _ = writer.Write([]byte("x"))
 		cancel()

@@ -55,7 +55,16 @@ type RequestedPayload struct {
 
 type zipGeneratorFunc func(
 	writer io.Writer, store *database.DataStore, user *database.User, groupID int64, itemParentIDs []int64,
+	attemptSelection groups.ProgressAttemptSelection,
 ) (groups.GroupProgressZIPMeta, error)
+
+// authorizedExport is what a valid group results token allows to export.
+type authorizedExport struct {
+	user             *database.User
+	groupID          int64
+	itemParentIDs    []int64
+	attemptSelection groups.ProgressAttemptSelection
+}
 
 type uploaderFunc func(ctx context.Context, uploadURL, filePath, filename string, sizeBytes int64) error
 
@@ -137,7 +146,7 @@ func runExport(
 	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey,
 	payload RequestedPayload, completion map[string]any,
 ) (tempPath string) {
-	user, groupID, itemParentIDs, ok := prepareExport(ctx, store, publicKey, payload, completion)
+	export, ok := prepareExport(ctx, store, publicKey, payload, completion)
 	if !ok {
 		return ""
 	}
@@ -149,7 +158,7 @@ func runExport(
 	}
 	tempPath = tempFile.Name()
 
-	meta, failCode := buildAndCloseZIP(tempFile, store, user, groupID, itemParentIDs)
+	meta, failCode := buildAndCloseZIP(tempFile, store, export)
 	applyPartialMeta(completion, meta)
 	if failCode != "" {
 		setFailure(completion, failCode)
@@ -168,35 +177,35 @@ func runExport(
 func prepareExport(
 	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey,
 	payload RequestedPayload, completion map[string]any,
-) (user *database.User, groupID int64, itemParentIDs []int64, ok bool) {
+) (export authorizedExport, ok bool) {
 	if payload.ExportID == "" || payload.Token == "" || payload.UploadURL == "" {
 		setFailure(completion, errorInternal)
-		return nil, 0, nil, false
+		return authorizedExport{}, false
 	}
 	if payload.UploadExpiresAt > 0 && nowUnixMilliImpl() >= payload.UploadExpiresAt {
 		setFailure(completion, errorUploadFailed)
-		return nil, 0, nil, false
+		return authorizedExport{}, false
 	}
 	if err := ctx.Err(); err != nil {
 		setFailure(completion, errorInternal)
-		return nil, 0, nil, false
+		return authorizedExport{}, false
 	}
 
-	user, groupID, itemParentIDs, failCode := resolveAuthorizedExport(store, publicKey, payload.Token, completion)
+	export, failCode := resolveAuthorizedExport(store, publicKey, payload.Token, completion)
 	if failCode != "" {
 		setFailure(completion, failCode)
-		return nil, 0, nil, false
+		return authorizedExport{}, false
 	}
 	if err := validateHTTPSUploadURL(payload.UploadURL); err != nil {
 		logging.EntryFromContext(ctx).WithError(err).Error("group results export rejected upload_url")
 		setFailure(completion, errorUploadFailed)
-		return nil, 0, nil, false
+		return authorizedExport{}, false
 	}
 	if err := ctx.Err(); err != nil {
 		setFailure(completion, errorInternal)
-		return nil, 0, nil, false
+		return authorizedExport{}, false
 	}
-	return user, groupID, itemParentIDs, true
+	return export, true
 }
 
 func finishExportUpload(
@@ -267,41 +276,49 @@ func setSuccess(completion map[string]any, meta groups.GroupProgressZIPMeta, siz
 
 func resolveAuthorizedExport(
 	store *database.DataStore, publicKey *rsa.PublicKey, tokenStr string, completion map[string]any,
-) (user *database.User, groupID int64, itemParentIDs []int64, failCode string) {
+) (export authorizedExport, failCode string) {
 	tokenPayload, parseErr := parseGroupResultsToken(tokenStr, publicKey)
 	if parseErr != nil {
-		return nil, 0, nil, errorTokenInvalid
+		return authorizedExport{}, errorTokenInvalid
 	}
 	completion["user_id"] = tokenPayload.UserID
 	completion["group_id"] = tokenPayload.GroupID
 
 	userID, parseErr := strconv.ParseInt(tokenPayload.UserID, 10, 64)
 	if parseErr != nil {
-		return nil, 0, nil, errorTokenInvalid
+		return authorizedExport{}, errorTokenInvalid
 	}
-	groupID, parseErr = strconv.ParseInt(tokenPayload.GroupID, 10, 64)
+	export.groupID, parseErr = strconv.ParseInt(tokenPayload.GroupID, 10, 64)
 	if parseErr != nil {
-		return nil, 0, nil, errorTokenInvalid
+		return authorizedExport{}, errorTokenInvalid
 	}
-	itemParentIDs, parseErr = parseItemIDs(tokenPayload.ItemIDs)
+	export.itemParentIDs, parseErr = parseItemIDs(tokenPayload.ItemIDs)
 	if parseErr != nil {
-		return nil, 0, nil, errorTokenInvalid
+		return authorizedExport{}, errorTokenInvalid
+	}
+	if tokenPayload.AttemptView != nil {
+		export.attemptSelection, parseErr = groups.ParseAttemptView(*tokenPayload.AttemptView)
+		if parseErr != nil {
+			return authorizedExport{}, errorTokenInvalid
+		}
 	}
 
-	user, loadErr := loadUserByIDImpl(store, userID)
+	var loadErr error
+	export.user, loadErr = loadUserByIDImpl(store, userID)
 	if loadErr != nil {
 		if gorm.IsRecordNotFoundError(loadErr) {
-			return nil, 0, nil, errorTokenInvalid
+			return authorizedExport{}, errorTokenInvalid
 		}
-		return nil, 0, nil, errorInternal
+		return authorizedExport{}, errorInternal
 	}
-	return user, groupID, itemParentIDs, ""
+	return export, ""
 }
 
 func buildAndCloseZIP(
-	tempFile *os.File, store *database.DataStore, user *database.User, groupID int64, itemParentIDs []int64,
+	tempFile *os.File, store *database.DataStore, export authorizedExport,
 ) (meta groups.GroupProgressZIPMeta, failCode string) {
-	meta, genErr := generateZIPImpl(tempFile, store, user, groupID, itemParentIDs)
+	meta, genErr := generateZIPImpl(
+		tempFile, store, export.user, export.groupID, export.itemParentIDs, export.attemptSelection)
 	closeErr := tempFile.Close()
 	if genErr != nil {
 		switch {
@@ -364,13 +381,14 @@ func loadUserByID(store *database.DataStore, userID int64) (*database.User, erro
 
 func generateZIP(
 	writer io.Writer, store *database.DataStore, user *database.User, groupID int64, itemParentIDs []int64,
+	attemptSelection groups.ProgressAttemptSelection,
 ) (meta groups.GroupProgressZIPMeta, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			err = fmt.Errorf("zip generation panicked: %v", recovered)
 		}
 	}()
-	return groups.GenerateGroupProgressWithAnswersZIP(writer, store, user, groupID, itemParentIDs, groups.BestAttempts)
+	return groups.GenerateGroupProgressWithAnswersZIP(writer, store, user, groupID, itemParentIDs, attemptSelection)
 }
 
 func validateHTTPSUploadURL(uploadURL string) error {

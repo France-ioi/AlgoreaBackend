@@ -56,3 +56,17 @@ Feature: Generate a group results token (groupResultsTokenGenerate) - robustness
     Then the response code should be 401
     And the response error message should contain "Invalid access token"
 
+
+  Scenario: attempt_view is incorrect
+    Given I am @John
+    And there is a group @Classroom
+    And I am a manager of the group @Classroom and can watch for submissions from the group and its descendants
+    And there are the following items:
+      | item  | type |
+      | @Item | Task |
+    And there are the following item permissions:
+      | item  | group | can_watch |
+      | @Item | @John | answer    |
+    When I send a POST request to "/groups/@Classroom/group-results-token?parent_item_ids=@Item&attempt_view=last"
+    Then the response code should be 400
+    And the response error message should contain "Wrong value for attempt_view (should be one of: best, first)"
