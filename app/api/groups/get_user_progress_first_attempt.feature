@@ -1,4 +1,4 @@
-Feature: Display the first-attempt progress of users on a subset of items (groupUserProgressFirstAttempt)
+Feature: Display the first-attempt progress of users on a subset of items (groupUserProgress with attempt_view=first)
   Background:
     Given the database has the following table "groups":
       | id | type  | name      |
@@ -97,7 +97,7 @@ Feature: Display the first-attempt progress of users on a subset of items (group
 
   Scenario: Get the first-attempt progress of users
     Given I am the user with id "21"
-    When I send a GET request to "/groups/11/user-progress/first-attempt?parent_item_ids=100,200"
+    When I send a GET request to "/groups/11/user-progress?parent_item_ids=100,200&attempt_view=first"
     Then the response code should be 200
     And the response body should be, in JSON:
     """
@@ -132,9 +132,9 @@ Feature: Display the first-attempt progress of users on a subset of items (group
     ]
     """
 
-  Scenario: The best-across-attempts URL is unchanged for the same participants
+  Scenario Outline: Best-across-attempts progress is unchanged for the same participants (<query>)
     Given I am the user with id "21"
-    When I send a GET request to "/groups/11/user-progress?parent_item_ids=100"
+    When I send a GET request to "/groups/11/user-progress?parent_item_ids=100<query>"
     Then the response code should be 200
     And the response body should be, in JSON:
     """
@@ -160,3 +160,7 @@ Feature: Display the first-attempt progress of users on a subset of items (group
       {"group_id": "57", "item_id": "130", "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0}
     ]
     """
+  Examples:
+    | query              |
+    |                    |
+    | &attempt_view=best |
