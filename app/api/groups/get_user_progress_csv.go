@@ -55,6 +55,16 @@ const csvExportBatchSize = 500
 //			items:
 //				type: integer
 //				format: int64
+//		- name: attempt_view
+//			description: >
+//				`best` (default): the result with the best score across all the attempts counts.
+//
+//				`first`: only the first-attempt result counts (see `groupUserProgressFirstAttemptResponseTableCell`
+//				for the definition of the first attempt), and the file name ends with `_first_attempt`.
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
 //			description: OK. Success response with users progress on items
@@ -86,6 +96,11 @@ func (srv *Service) getUserProgressCSV(responseWriter http.ResponseWriter, httpR
 		return service.ErrInvalidRequest(err)
 	}
 
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
+	}
+
 	if !user.CanWatchGroupMembers(store, groupID) {
 		return service.ErrAPIInsufficientAccessRights
 	}
@@ -99,8 +114,8 @@ func (srv *Service) getUserProgressCSV(responseWriter http.ResponseWriter, httpR
 		itemParentIDsString[i] = strconv.FormatInt(id, 10)
 	}
 	responseWriter.Header().Set("Content-Disposition",
-		fmt.Sprintf("attachment; filename=users_progress_for_group_%d_and_child_items_of_%s.csv",
-			groupID, strings.Join(itemParentIDsString, "_")))
+		fmt.Sprintf("attachment; filename=users_progress_for_group_%d_and_child_items_of_%s%s.csv",
+			groupID, strings.Join(itemParentIDsString, "_"), progressExportFilenameSuffix(attemptSelection, "_")))
 	if len(itemParentIDs) == 0 {
 		_, err := responseWriter.Write([]byte("Login;First name;Last name\n"))
 		service.MustNotBeError(err)
@@ -147,12 +162,30 @@ func (srv *Service) getUserProgressCSV(responseWriter http.ResponseWriter, httpR
 		userIDs[i] = strconv.FormatInt(users[i].ID, 10)
 	}
 
+	var firstAttemptTree []firstAttemptItemNode
+	if attemptSelection == FirstAttempt {
+		firstAttemptTree = progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder)
+	}
+
 	for startFromUser := 0; startFromUser < len(userIDs); startFromUser += csvExportBatchSize {
 		batchBoundary := min(startFromUser+csvExportBatchSize, len(userIDs))
 		userIDsList := strings.Join(userIDs[startFromUser:batchBoundary], ", ")
 		userNumber := startFromUser
-		service.MustNotBeError(
-			joinUserProgressResultsForCSV(
+		var query *database.DB
+		if attemptSelection == FirstAttempt {
+			query = joinUserFirstAttemptResults(
+				store.Raw(`
+				WITH RECURSIVE `+firstAttemptsCTE(firstAttemptTree)+`
+				SELECT STRAIGHT_JOIN
+					items.id AS item_id,
+					users.group_id AS group_id, first_attempt_result.score_computed AS score
+				FROM JSON_TABLE('[`+userIDsList+`]', "$[*]" COLUMNS(group_id BIGINT PATH "$")) AS users`,
+					usersAndTheirTeamsSubQuery(userIDsList)).
+					Joins("JOIN ? AS items", itemsSubQuery),
+				"users.group_id",
+			)
+		} else {
+			query = joinUserProgressResultsForCSV(
 				store.Raw(`
 				SELECT STRAIGHT_JOIN
 					items.id AS item_id,
@@ -161,7 +194,10 @@ func (srv *Service) getUserProgressCSV(responseWriter http.ResponseWriter, httpR
 					Joins("JOIN ? AS items", itemsSubQuery),
 				gorm.Expr("users.group_id"),
 			).
-				Group("users.group_id, items.id").
+				Group("users.group_id, items.id")
+		}
+		service.MustNotBeError(
+			query.
 				Order(gorm.Expr("FIELD(users.group_id, " + userIDsList + ")")).
 				ScanAndHandleMaps(
 					processCSVResultRow(

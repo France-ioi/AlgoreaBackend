@@ -53,6 +53,15 @@ type firstAttemptItemNode struct {
 	AnchorID int64  `json:"anchor_id,omitempty"`
 }
 
+// progressExportFilenameSuffix marks the names of exported files with the attempt selection
+// (nothing for the default best-across-attempts selection).
+func progressExportFilenameSuffix(attemptSelection ProgressAttemptSelection, separator string) string {
+	if attemptSelection == FirstAttempt {
+		return separator + "first_attempt"
+	}
+	return ""
+}
+
 // progressMatrixFirstAttemptTree builds the first-attempt item tree of a progress matrix:
 // the parent items are roots, and each child item is attached to the first parent it is listed under.
 func progressMatrixFirstAttemptTree(
