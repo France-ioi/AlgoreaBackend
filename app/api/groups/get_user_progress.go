@@ -47,6 +47,14 @@ type groupUserProgressResponseTableCell struct {
 	TimeSpent int32 `json:"time_spent"`
 }
 
+// swagger:model groupUserProgressFirstAttemptResponseTableCell
+type groupUserProgressFirstAttemptResponseTableCell struct {
+	groupUserProgressResponseTableCell `json:",squash"`
+	// The attempt of the first-attempt result (of the user or of one of his teams), null if there is no such result
+	// required:true
+	AttemptID *int64 `json:"attempt_id,string"`
+}
+
 // swagger:operation GET /groups/{group_id}/user-progress groups groupUserProgress
 //
 //	---
@@ -116,6 +124,76 @@ type groupUserProgressResponseTableCell struct {
 //		"500":
 //			"$ref": "#/responses/internalErrorResponse"
 func (srv *Service) getUserProgress(responseWriter http.ResponseWriter, httpRequest *http.Request) error {
+	return srv.serveUserProgress(responseWriter, httpRequest, BestAttempts)
+}
+
+// swagger:operation GET /groups/{group_id}/user-progress/first-attempt groups groupUserProgressFirstAttempt
+//
+//	---
+//	summary: Get group progress for users (first attempt only)
+//	description: >
+//						 Same as `groupUserProgress` (same restrictions, parameters and pagination),
+//						 but only the first attempt of each participant counts.
+//
+//
+//						 For each item, the first attempt is the lowest attempt id of the participant on the nearest
+//						 ancestor-or-self of the parent item allowing multiple attempts, and the results of child items
+//						 are taken under that parent attempt (or under the lowest attempt created on the child from it).
+//						 If the participant has no result under the first parent attempt, the cell is empty
+//						 even if a later attempt has a result. Note that this is the lowest attempt id,
+//						 not the attempt order shown to users (which is based on start times).
+//
+//
+//						 For each user, the first-attempt results of the user and of his teams are considered,
+//						 the one started first is used.
+//	parameters:
+//		- name: group_id
+//			in: path
+//			type: integer
+//			format: int64
+//			required: true
+//		- name: parent_item_ids
+//			required: true
+//			in: query
+//			type: array
+//			items:
+//				type: integer
+//				format: int64
+//		- name: from.id
+//			description: Start the page from the user next to the user with `groups.id`=`{from.id}`
+//			in: query
+//			type: integer
+//			format: int64
+//		- name: limit
+//			description: Display results for the first N users (sorted by `groups.name`)
+//			in: query
+//			type: integer
+//			maximum: 1000
+//			default: 500
+//	responses:
+//		"200":
+//			description: OK. Success response with users first-attempt progress on items
+//			schema:
+//				type: array
+//				items:
+//					"$ref": "#/definitions/groupUserProgressFirstAttemptResponseTableCell"
+//		"400":
+//			"$ref": "#/responses/badRequestResponse"
+//		"401":
+//			"$ref": "#/responses/unauthorizedResponse"
+//		"403":
+//			"$ref": "#/responses/forbiddenResponse"
+//		"408":
+//			"$ref": "#/responses/requestTimeoutResponse"
+//		"500":
+//			"$ref": "#/responses/internalErrorResponse"
+func (srv *Service) getUserProgressFirstAttempt(responseWriter http.ResponseWriter, httpRequest *http.Request) error {
+	return srv.serveUserProgress(responseWriter, httpRequest, FirstAttempt)
+}
+
+func (srv *Service) serveUserProgress(
+	responseWriter http.ResponseWriter, httpRequest *http.Request, attemptSelection ProgressAttemptSelection,
+) error {
 	user := srv.GetUser(httpRequest)
 	store := srv.GetStore(httpRequest)
 
@@ -137,7 +215,7 @@ func (srv *Service) getUserProgress(responseWriter http.ResponseWriter, httpRequ
 	}
 
 	// Preselect item IDs since we need them to build the results table (there shouldn't be many)
-	orderedItemIDListWithDuplicates, uniqueItemIDs, _, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
+	orderedItemIDListWithDuplicates, uniqueItemIDs, itemOrder, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
 
 	// Preselect IDs of end member for that we will calculate the stats.
 	// There should not be too many of end members on one page.
@@ -169,6 +247,30 @@ func (srv *Service) getUserProgress(responseWriter http.ResponseWriter, httpRequ
 	}
 
 	userIDsList := strings.Join(userIDs, ", ")
+	if attemptSelection == FirstAttempt {
+		var result []*groupUserProgressFirstAttemptResponseTableCell
+		scanAndBuildProgressResults(
+			joinUserFirstAttemptResults(
+				store.Raw(`
+					WITH RECURSIVE ?
+					SELECT STRAIGHT_JOIN
+						items.id AS item_id,
+						users.group_id AS group_id, `+firstAttemptResultFields+`,
+						first_attempt_result.attempt_id AS attempt_id
+					FROM JSON_TABLE('[`+userIDsList+`]', "$[*]" COLUMNS(group_id BIGINT PATH "$")) AS users`,
+					firstAttemptsCTE(
+						usersAndTheirTeamsSubQuery(userIDsList),
+						progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder))).
+					Joins("JOIN ? AS items", itemsSubQuery),
+				"users.group_id",
+			).
+				Order(gorm.Expr("FIELD(users.group_id, "+userIDsList+")")),
+			orderedItemIDListWithDuplicates, len(uniqueItemIDs), &result,
+		)
+		render.Respond(responseWriter, httpRequest, result)
+		return nil
+	}
+
 	var result []*groupUserProgressResponseTableCell
 	scanAndBuildProgressResults(
 		joinUserProgressResults(

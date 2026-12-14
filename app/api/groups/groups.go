@@ -67,6 +67,7 @@ func (srv *Service) SetRoutes(router chi.Router) {
 	router.Get("/groups/{group_id}/team-progress", service.AppHandler(srv.getTeamProgress).ServeHTTP)
 	router.Get("/groups/{group_id}/team-progress-csv", service.AppHandler(srv.getTeamProgressCSV).ServeHTTP)
 	router.Get("/groups/{group_id}/user-progress", service.AppHandler(srv.getUserProgress).ServeHTTP)
+	router.Get("/groups/{group_id}/user-progress/first-attempt", service.AppHandler(srv.getUserProgressFirstAttempt).ServeHTTP)
 	router.Get("/groups/{group_id}/user-progress-csv", service.AppHandler(srv.getUserProgressCSV).ServeHTTP)
 	router.Get("/groups/{group_id}/group-progress-with-answers-zip",
 		service.AppHandler(srv.getGroupProgressWithAnswersZIP).ServeHTTP)
