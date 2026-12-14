@@ -370,7 +370,7 @@ func generateZIP(
 			err = fmt.Errorf("zip generation panicked: %v", recovered)
 		}
 	}()
-	return groups.GenerateGroupProgressWithAnswersZIP(writer, store, user, groupID, itemParentIDs)
+	return groups.GenerateGroupProgressWithAnswersZIP(writer, store, user, groupID, itemParentIDs, groups.BestAttempts)
 }
 
 func validateHTTPSUploadURL(uploadURL string) error {

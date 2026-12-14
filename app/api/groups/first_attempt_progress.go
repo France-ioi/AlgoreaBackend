@@ -148,19 +148,19 @@ func firstAttemptsCTE(nodes []firstAttemptItemNode) string {
 
 	return `
 		first_attempts (participant_id, item_id, attempt_id) AS (
-			SELECT participants.id, item_tree.id, (`+
-		firstAttemptOfItemUnderAttemptSQL("participants.id", "item_tree.id", "first_attempt_on_anchor.attempt_id")+`)
+			SELECT participants.id, item_tree.id, (` +
+		firstAttemptOfItemUnderAttemptSQL("participants.id", "item_tree.id", "first_attempt_on_anchor.attempt_id") + `)
 			FROM ? AS participants
-			JOIN `+itemTree+` AS item_tree ON item_tree.parent_id IS NULL
+			JOIN ` + itemTree + ` AS item_tree ON item_tree.parent_id IS NULL
 			JOIN LATERAL (
 				SELECT MIN(attempt_id) AS attempt_id FROM results
 				WHERE participant_id = participants.id AND item_id = item_tree.anchor_id
 			) AS first_attempt_on_anchor ON 1
 			UNION ALL
-			SELECT first_attempts.participant_id, item_tree.id, (`+
-		firstAttemptOfItemUnderAttemptSQL("first_attempts.participant_id", "item_tree.id", "first_attempts.attempt_id")+`)
+			SELECT first_attempts.participant_id, item_tree.id, (` +
+		firstAttemptOfItemUnderAttemptSQL("first_attempts.participant_id", "item_tree.id", "first_attempts.attempt_id") + `)
 			FROM first_attempts
-			JOIN `+itemTree+` AS item_tree ON item_tree.parent_id = first_attempts.item_id
+			JOIN ` + itemTree + ` AS item_tree ON item_tree.parent_id = first_attempts.item_id
 			WHERE first_attempts.attempt_id IS NOT NULL
 		)`
 }
