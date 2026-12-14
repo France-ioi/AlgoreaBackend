@@ -62,3 +62,9 @@ Feature: Export the current progress of a group on a subset of items as a CSV fi
     When I send a GET request to "/groups/13/group-progress-csv?parent_item_ids=210"
     Then the response code should be 401
     And the response error message should contain "Invalid access token"
+
+  Scenario: attempt_view is incorrect
+    Given I am the user with id "21"
+    When I send a GET request to "/groups/13/group-progress-csv?parent_item_ids=210&attempt_view=last"
+    Then the response code should be 400
+    And the response error message should contain "Wrong value for attempt_view (should be one of: best, first)"

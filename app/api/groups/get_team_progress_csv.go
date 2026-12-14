@@ -9,6 +9,7 @@ import (
 
 	"github.com/jinzhu/gorm"
 
+	"github.com/France-ioi/AlgoreaBackend/v2/app/database"
 	"github.com/France-ioi/AlgoreaBackend/v2/app/service"
 )
 
@@ -46,6 +47,16 @@ import (
 //			items:
 //				type: integer
 //				format: int64
+//		- name: attempt_view
+//			description: >
+//				`best` (default): the result with the best score across all the attempts counts.
+//
+//				`first`: only the first-attempt result counts (see `groupUserProgressFirstAttemptResponseTableCell`
+//				for the definition of the first attempt), and the file name ends with `_first_attempt`.
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
 //			description: OK. Success response with users progress on items
@@ -77,6 +88,11 @@ func (srv *Service) getTeamProgressCSV(responseWriter http.ResponseWriter, httpR
 		return service.ErrInvalidRequest(err)
 	}
 
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
+	}
+
 	if !user.CanWatchGroupMembers(store, groupID) {
 		return service.ErrAPIInsufficientAccessRights
 	}
@@ -90,8 +106,8 @@ func (srv *Service) getTeamProgressCSV(responseWriter http.ResponseWriter, httpR
 		itemParentIDsString[i] = strconv.FormatInt(id, 10)
 	}
 	responseWriter.Header().Set("Content-Disposition",
-		fmt.Sprintf("attachment; filename=teams_progress_for_group_%d_and_child_items_of_%s.csv",
-			groupID, strings.Join(itemParentIDsString, "_")))
+		fmt.Sprintf("attachment; filename=teams_progress_for_group_%d_and_child_items_of_%s%s.csv",
+			groupID, strings.Join(itemParentIDsString, "_"), progressExportFilenameSuffix(attemptSelection, "_")))
 	if len(itemParentIDs) == 0 {
 		_, err := responseWriter.Write([]byte("Team name\n"))
 		service.MustNotBeError(err)
@@ -130,25 +146,47 @@ func (srv *Service) getTeamProgressCSV(responseWriter http.ResponseWriter, httpR
 		teamIDs[i] = strconv.FormatInt(teams[i].ID, 10)
 	}
 
+	var firstAttemptTree []firstAttemptItemNode
+	if attemptSelection == FirstAttempt {
+		firstAttemptTree = progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder)
+	}
+
 	for startFromTeam := 0; startFromTeam < len(teamIDs); startFromTeam += csvExportBatchSize {
 		batchBoundary := min(startFromTeam+csvExportBatchSize, len(teamIDs))
 		teamIDsList := strings.Join(teamIDs[startFromTeam:batchBoundary], ", ")
 		teamNumber := startFromTeam
-		service.MustNotBeError(store.Raw(`
+		teamsTable := `JSON_TABLE('[` + teamIDsList + `]', "$[*]" COLUMNS(id BIGINT PATH "$"))`
+		var query *database.DB
+		if attemptSelection == FirstAttempt {
+			query = joinFirstAttemptResults(
+				store.Raw(`
+					SELECT
+					items.id AS item_id,
+					groups.id AS group_id,
+					first_attempt_result.score_computed AS score
+					FROM `+teamsTable+" AS `groups`").
+					Joins("JOIN ? AS items", itemsSubQuery),
+				firstAttemptsSubQuery(store, gorm.Expr("(SELECT id FROM "+teamsTable+" AS teams)"), firstAttemptTree),
+				"groups.id",
+			)
+		} else {
+			query = store.Raw(`
 				SELECT
 				items.id AS item_id,
 				groups.id AS group_id,
 				result_with_best_score.score_computed AS score
-				FROM JSON_TABLE('[`+teamIDsList+`]', "$[*]" COLUMNS(id BIGINT PATH "$")) AS `+"`groups`").
-			Joins("JOIN ? AS items", itemsSubQuery).
-			Joins(`
+				FROM `+teamsTable+" AS `groups`").
+				Joins("JOIN ? AS items", itemsSubQuery).
+				Joins(`
 				LEFT JOIN LATERAL (
 					SELECT score_computed, validated, hints_cached, submissions, participant_id
 					FROM results
 					WHERE participant_id = groups.id AND item_id = items.id
 					ORDER BY participant_id, item_id, score_computed DESC, score_obtained_at
 					LIMIT 1
-				) AS result_with_best_score ON 1`).
+				) AS result_with_best_score ON 1`)
+		}
+		service.MustNotBeError(query.
 			Order(gorm.Expr(
 				"FIELD(groups.id, " + teamIDsList + ")")).
 			ScanAndHandleMaps(

@@ -54,6 +54,16 @@ type idName struct {
 //			items:
 //				type: integer
 //				format: int64
+//		- name: attempt_view
+//			description: >
+//				`best` (default): the result with the best score across all the attempts counts.
+//
+//				`first`: only the first-attempt result counts (see `groupUserProgressFirstAttemptResponseTableCell`
+//				for the definition of the first attempt), and the file name ends with `_first_attempt`.
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
 //			description: OK. Success response with users progress on items
@@ -85,6 +95,11 @@ func (srv *Service) getGroupProgressCSV(responseWriter http.ResponseWriter, http
 		return service.ErrInvalidRequest(err)
 	}
 
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
+	}
+
 	if !user.CanWatchGroupMembers(store, groupID) {
 		return service.ErrAPIInsufficientAccessRights
 	}
@@ -98,8 +113,8 @@ func (srv *Service) getGroupProgressCSV(responseWriter http.ResponseWriter, http
 		itemParentIDsString[i] = strconv.FormatInt(id, 10)
 	}
 	responseWriter.Header().Set("Content-Disposition",
-		fmt.Sprintf("attachment; filename=groups_progress_for_group_%d_and_child_items_of_%s.csv",
-			groupID, strings.Join(itemParentIDsString, "_")))
+		fmt.Sprintf("attachment; filename=groups_progress_for_group_%d_and_child_items_of_%s%s.csv",
+			groupID, strings.Join(itemParentIDsString, "_"), progressExportFilenameSuffix(attemptSelection, "_")))
 	if len(itemParentIDs) == 0 {
 		_, err := responseWriter.Write([]byte("Group name\n"))
 		service.MustNotBeError(err)
@@ -110,12 +125,13 @@ func (srv *Service) getGroupProgressCSV(responseWriter http.ResponseWriter, http
 	defer csvWriter.Flush()
 	csvWriter.Comma = ';'
 
-	writeGroupProgressCSV(csvWriter, store, user, itemParentIDs, groupID)
+	writeGroupProgressCSV(csvWriter, store, user, itemParentIDs, groupID, attemptSelection)
 	return nil
 }
 
 func writeGroupProgressCSV(
 	csvWriter *csv.Writer, store *database.DataStore, user *database.User, itemParentIDs []int64, groupID int64,
+	attemptSelection ProgressAttemptSelection,
 ) {
 	// Preselect item IDs since we need them to build the results table (there shouldn't be many)
 	orderedItemIDListWithDuplicates, uniqueItemIDs, itemOrder, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
@@ -143,6 +159,11 @@ func writeGroupProgressCSV(
 		ancestorGroupIDs[i] = strconv.FormatInt(groups[i].ID, 10)
 	}
 
+	var firstAttemptTree []firstAttemptItemNode
+	if attemptSelection == FirstAttempt {
+		firstAttemptTree = progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder)
+	}
+
 	for startFromGroup := 0; startFromGroup < len(ancestorGroupIDs); startFromGroup += csvExportGroupProgressBatchSize {
 		batchBoundary := min(startFromGroup+csvExportGroupProgressBatchSize, len(ancestorGroupIDs))
 		ancestorsInBatch := ancestorGroupIDs[startFromGroup:batchBoundary]
@@ -154,19 +175,34 @@ func writeGroupProgressCSV(
 			Where("child_group_type = 'Team' OR child_group_type = 'User'").
 			Group("child_group_id")
 
-		endMembersStats := store.Raw(`
-		SELECT
-			end_members.id,
-			items.id AS item_id,
-			(
-				SELECT score_computed AS score
-				FROM results
-				WHERE participant_id = end_members.id AND item_id = items.id
-				ORDER BY participant_id, item_id, score_computed DESC, score_obtained_at
-				LIMIT 1
-			) AS score
-		FROM ? AS end_members`, endMembers.SubQuery()).
-			Joins("JOIN ? AS items", itemsSubQuery)
+		var endMembersStats *database.DB
+		if attemptSelection == FirstAttempt {
+			endMembersStats = joinFirstAttemptResults(
+				store.Raw(`
+				SELECT
+					end_members.id,
+					items.id AS item_id,
+					first_attempt_result.score_computed AS score
+				FROM ? AS end_members`, endMembers.SubQuery()).
+					Joins("JOIN ? AS items", itemsSubQuery),
+				firstAttemptsSubQuery(store, endMembers.SubQuery(), firstAttemptTree),
+				"end_members.id",
+			)
+		} else {
+			endMembersStats = store.Raw(`
+			SELECT
+				end_members.id,
+				items.id AS item_id,
+				(
+					SELECT score_computed AS score
+					FROM results
+					WHERE participant_id = end_members.id AND item_id = items.id
+					ORDER BY participant_id, item_id, score_computed DESC, score_obtained_at
+					LIMIT 1
+				) AS score
+			FROM ? AS end_members`, endMembers.SubQuery()).
+				Joins("JOIN ? AS items", itemsSubQuery)
+		}
 
 		groupNumber := startFromGroup
 		service.MustNotBeError(store.ActiveGroupAncestors().

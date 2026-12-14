@@ -303,7 +303,7 @@ func writeProgressZIPArchive(
 		// No error check needed: WriteString on a bytes.Buffer never fails.
 		_, _ = csvBuffer.WriteString("Group name\n")
 	} else {
-		writeGroupProgressCSV(csvWriter, store, user, itemParentIDs, groupID)
+		writeGroupProgressCSV(csvWriter, store, user, itemParentIDs, groupID, BestAttempts)
 		csvWriter.Flush()
 	}
 
