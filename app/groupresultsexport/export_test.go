@@ -323,14 +323,13 @@ func TestRun_Success(t *testing.T) {
 	assert.Equal(t, "Chapitre 1", items[0]["title"])
 }
 
-func TestRun_ExportsTheFirstAttemptsWhenTheTokenSaysSo(t *testing.T) {
+func TestRun_ExportsTheFirstAttemptsWhenThePayloadSaysSo(t *testing.T) {
 	ctx, mock := testContextWithMockDispatcher(t)
 	tokenStr := signedGroupResultsToken(t, &payloads.GroupResultsToken{
-		UserID:      "21",
-		GroupID:     "11",
-		ItemIDs:     []string{"210"},
-		Exp:         time.Now().Add(time.Hour).Unix(),
-		AttemptView: new("first"),
+		UserID:  "21",
+		GroupID: "11",
+		ItemIDs: []string{"210"},
+		Exp:     time.Now().Add(time.Hour).Unix(),
 	})
 
 	oldLoad, oldGen, oldUpload := loadUserByIDImpl, generateZIPImpl, uploadZIPImpl
@@ -353,9 +352,10 @@ func TestRun_ExportsTheFirstAttemptsWhenTheTokenSaysSo(t *testing.T) {
 	uploadZIPImpl = func(context.Context, string, string, string, int64) error { return nil }
 
 	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
-		ExportID:  "export-1",
-		Token:     tokenStr,
-		UploadURL: "https://upload.example/put",
+		ExportID:    "export-1",
+		Token:       tokenStr,
+		UploadURL:   "https://upload.example/put",
+		AttemptView: "first",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, groups.FirstAttempt, receivedAttemptSelection)
@@ -426,15 +426,11 @@ func TestRun_FailurePaths(t *testing.T) {
 			expectedError: errorTokenInvalid,
 		},
 		{
-			name: "invalid attempt view in token",
+			name: "invalid attempt view",
 			payload: RequestedPayload{
-				ExportID: "e", UploadURL: "https://x.example/put",
-				Token: signedGroupResultsToken(t, &payloads.GroupResultsToken{
-					UserID: "21", GroupID: "11", ItemIDs: []string{"210"}, AttemptView: new("last"),
-					Exp: time.Now().Add(time.Hour).Unix(),
-				}),
+				ExportID: "e", Token: validToken, UploadURL: "https://x.example/put", AttemptView: "last",
 			},
-			expectedError: errorTokenInvalid,
+			expectedError: errorInternal,
 		},
 		{
 			name: "unknown user",

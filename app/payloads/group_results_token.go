@@ -19,6 +19,4 @@ type GroupResultsToken struct {
 	// Expiry date in the number of seconds since 01/01/1970 UTC.
 	// required:true
 	Exp int64 `json:"exp"`
-	// "first" to export the first-attempt progress, absent for the best-across-attempts progress
-	AttemptView *string `json:"attempt_view,omitempty"`
 }

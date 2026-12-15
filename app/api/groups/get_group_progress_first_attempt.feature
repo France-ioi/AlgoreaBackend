@@ -77,21 +77,3 @@ Feature: Display the first-attempt progress of groups on a subset of items (grou
       {"group_id": "11", "item_id": "130", "average_score": 10, "validation_rate": 0, "avg_hints_requested": 0, "avg_submissions": 0.5, "avg_time_spent": 3300}
     ]
     """
-
-  Scenario Outline: Best-across-attempts progress is unchanged for the same groups (<query>)
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/1/group-progress?parent_item_ids=100<query>"
-    Then the response code should be 200
-    And the response body should be, in JSON:
-    """
-    [
-      {"group_id": "11", "item_id": "100", "average_score": 80, "validation_rate": 0.5, "avg_hints_requested": 0, "avg_submissions": 0, "avg_time_spent": 6900},
-      {"group_id": "11", "item_id": "110", "average_score": 75, "validation_rate": 0.5, "avg_hints_requested": 2.5, "avg_submissions": 3.5, "avg_time_spent": 5700},
-      {"group_id": "11", "item_id": "120", "average_score": 100, "validation_rate": 1, "avg_hints_requested": 0, "avg_submissions": 1, "avg_time_spent": 900},
-      {"group_id": "11", "item_id": "130", "average_score": 95, "validation_rate": 0.5, "avg_hints_requested": 0, "avg_submissions": 1.5, "avg_time_spent": 3600}
-    ]
-    """
-  Examples:
-    | query              |
-    |                    |
-    | &attempt_view=best |

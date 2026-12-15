@@ -31,7 +31,7 @@ type Event struct {
 | `thread_status_changed` | Help thread status changed |
 | `user_authenticated` | Login-module auth (code login) |
 | `propagation_requested` | Async perm/results work; payload `types` is observational — worker always runs both |
-| `group_results_export_completed` | Async ZIP export finished; payload `export_id`, `status`, `token`, metadata, optional `error` (`too_many_entries`, `token_invalid`, `upload_failed`, `internal`). Worker uses `Application.ContextWithEventDispatcher` |
+| `group_results_export_completed` | Async ZIP export finished; payload `export_id`, `status`, `token`, metadata, optional `error` (`too_many_entries`, `token_invalid`, `upload_failed`, `internal` — also for a malformed inbound `group_results_export_requested`, e.g. missing field or `attempt_view` other than `best`/`first`). Worker uses `Application.ContextWithEventDispatcher` |
 
 ## Config
 

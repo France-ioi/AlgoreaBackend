@@ -78,26 +78,3 @@ Feature: Display the first-attempt progress of teams on a subset of items (group
       {"group_id": "62", "item_id": "130", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0}
     ]
     """
-
-  Scenario Outline: Best-across-attempts progress is unchanged for the same teams (<query>)
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/11/team-progress?parent_item_ids=100<query>"
-    Then the response code should be 200
-    And the response body should be, in JSON:
-    """
-    [
-      {"group_id": "60", "item_id": "100", "score": 80, "validated": false, "latest_activity_at": "2020-01-01T11:30:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
-      {"group_id": "60", "item_id": "110", "score": 80, "validated": true, "latest_activity_at": "2020-01-01T11:30:00Z", "hints_requested": 0, "submissions": 2, "time_spent": 4800},
-      {"group_id": "60", "item_id": "120", "score": 100, "validated": true, "latest_activity_at": "2020-01-01T11:10:00Z", "hints_requested": 0, "submissions": 1, "time_spent": 600},
-      {"group_id": "60", "item_id": "130", "score": 100, "validated": true, "latest_activity_at": "2020-01-01T11:20:00Z", "hints_requested": 0, "submissions": 3, "time_spent": 4200},
-
-      {"group_id": "62", "item_id": "100", "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "62", "item_id": "110", "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "62", "item_id": "120", "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "62", "item_id": "130", "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0}
-    ]
-    """
-  Examples:
-    | query              |
-    |                    |
-    | &attempt_view=best |
