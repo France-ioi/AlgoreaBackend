@@ -61,7 +61,11 @@ type groupUserProgressResponseTableCell struct {
 // swagger:model groupUserProgressFirstAttemptResponseTableCell
 type groupUserProgressFirstAttemptResponseTableCell struct {
 	groupUserProgressResponseTableCell `json:",squash"`
-	// The attempt of the first-attempt result (of the user or of one of his teams), null if there is no such result
+	// The participant of the first-attempt result: the user or one of his teams, null if there is no such result.
+	// Attempt ids are only meaningful together with this participant.
+	// required:true
+	ParticipantID *int64 `json:"participant_id,string"`
+	// The attempt (of `participant_id`) of the first-attempt result, null if there is no such result
 	// required:true
 	AttemptID *int64 `json:"attempt_id,string"`
 }
@@ -122,7 +126,7 @@ type groupUserProgressFirstAttemptResponseTableCell struct {
 //				`best` (default): for each user, the result with the best score across all the attempts counts.
 //
 //				`first`: only the first attempt of each participant counts (see `groupUserProgressFirstAttemptResponseTableCell`),
-//				and the response cells get an `attempt_id`.
+//				and the response cells get a `participant_id` (the user or one of his teams) and an `attempt_id`.
 //			in: query
 //			type: string
 //			enum: [best, first]
@@ -215,6 +219,7 @@ func (srv *Service) getUserProgress(responseWriter http.ResponseWriter, httpRequ
 					SELECT STRAIGHT_JOIN
 						items.id AS item_id,
 						users.group_id AS group_id, `+firstAttemptResultFields+`,
+						first_attempt_result.participant_id AS participant_id,
 						first_attempt_result.attempt_id AS attempt_id
 					FROM JSON_TABLE('[`+userIDsList+`]', "$[*]" COLUMNS(group_id BIGINT PATH "$")) AS users`,
 					usersAndTheirTeamsSubQuery(userIDsList)).
