@@ -1,6 +1,13 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.71.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.70.2...v2.71.0) - 2026-12-15
+
+- add optional `attempt_view=first|best` query parameter (default `best`) on `GET /groups/{group_id}/user-progress`, `GET /groups/{group_id}/team-progress` and `GET /groups/{group_id}/group-progress`, to return results of the first attempt (lowest attempt id on the nearest multi-attempt ancestor) instead of the best result across attempts; with `attempt_view=first`, user-progress and team-progress cells also include `attempt_id`, and user-progress cells include `participant_id` (the user or the team whose result was selected)
+- add the same `attempt_view` parameter on `GET /groups/{group_id}/user-progress-csv`, `/team-progress-csv`, `/group-progress-csv` and `/group-progress-with-answers-zip`
+- the async group results export reads an optional `attempt_view` (`best`|`first`) from the `group_results_export_requested` event payload
+- build with Go 1.26.12 and `golang.org/x/net` v0.64.0 (security fixes)
+
 ## [v2.70.2](https://github.com/France-ioi/AlgoreaBackend/compare/v2.70.1...v2.70.2) - 2026-12-08
 
 - delete empty `group_membership` grants on `PUT /groups/{source_group_id}/permissions/{group_id}/{item_id}` instead of keeping them, and remove existing empty grants
