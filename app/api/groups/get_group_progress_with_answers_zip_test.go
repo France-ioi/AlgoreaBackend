@@ -101,7 +101,7 @@ func TestGenerateGroupProgressWithAnswersZIP_Exceeds(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"name"}).AddRow("Our Class"))
 
 	_, err := GenerateGroupProgressWithAnswersZIP(
-		bytes.NewBuffer(nil), database.NewDataStore(db), &database.User{GroupID: 21}, 11, []int64{6000},
+		bytes.NewBuffer(nil), database.NewDataStore(db), &database.User{GroupID: 21}, 11, []int64{6000}, BestAttempts,
 	)
 	require.ErrorIs(t, err, ErrTooManyProgressZIPEntries)
 	require.NoError(t, mock.ExpectationsWereMet())
@@ -154,7 +154,7 @@ func TestGetGroupProgressWithAnswersZIP_TooManyEntries(t *testing.T) {
 			return []int64{6000}, nil
 		})
 	monkey.Patch(GenerateGroupProgressWithAnswersZIP,
-		func(io.Writer, *database.DataStore, *database.User, int64, []int64) (GroupProgressZIPMeta, error) {
+		func(io.Writer, *database.DataStore, *database.User, int64, []int64, ProgressAttemptSelection) (GroupProgressZIPMeta, error) {
 			return GroupProgressZIPMeta{}, ErrTooManyProgressZIPEntries
 		})
 	defer monkey.UnpatchAll()

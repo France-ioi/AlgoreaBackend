@@ -65,3 +65,21 @@ Feature: Display the current progress of teams on a subset of items (groupTeamPr
     Then the response code should be 400
     And the response error message should contain "Unallowed field in sorting parameters: "myname""
 
+
+  Scenario: attempt_view is incorrect
+    Given I am the user with id "21"
+    When I send a GET request to "/groups/13/team-progress?parent_item_ids=210&attempt_view=last"
+    Then the response code should be 400
+    And the response error message should contain "Wrong value for attempt_view (should be one of: best, first)"
+
+  Scenario: User is not able to watch group members (first attempt)
+    Given I am the user with id "11"
+    When I send a GET request to "/groups/13/team-progress?parent_item_ids=210&attempt_view=first"
+    Then the response code should be 403
+    And the response error message should contain "Insufficient access rights"
+
+  Scenario: Not enough permissions to watch results on parent_item_ids (first attempt)
+    Given I am the user with id "21"
+    When I send a GET request to "/groups/13/team-progress?parent_item_ids=210,211&attempt_view=first"
+    Then the response code should be 403
+    And the response error message should contain "Insufficient access rights"

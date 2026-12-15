@@ -47,6 +47,20 @@ type groupTeamProgressResponseTableCell struct {
 	TimeSpent int32 `json:"time_spent"`
 }
 
+// A cell of `groupTeamProgress` with `attempt_view=first`.
+//
+// The score, validation, activity, hints, submissions and time spent are those of the team's first-attempt result
+// (see `groupUserProgressFirstAttemptResponseTableCell` for the definition of the first attempt).
+//
+// swagger:model groupTeamProgressFirstAttemptResponseTableCell
+type groupTeamProgressFirstAttemptResponseTableCell struct {
+	groupTeamProgressResponseTableCell `json:",squash"` //nolint:tagliatelle // embedded; not a JSON object key
+
+	// The attempt of the team's first-attempt result, null if there is no such result
+	// required:true
+	AttemptID *int64 `json:"attempt_id,string"`
+}
+
 // swagger:operation GET /groups/{group_id}/team-progress groups groupTeamProgress
 //
 //	---
@@ -92,9 +106,21 @@ type groupTeamProgressResponseTableCell struct {
 //			type: integer
 //			maximum: 1000
 //			default: 500
+//		- name: attempt_view
+//			description: >
+//				`best` (default): the result with the best score across all the attempts counts.
+//
+//				`first`: only the first attempt of each team counts (see `groupTeamProgressFirstAttemptResponseTableCell`),
+//				and the response cells get an `attempt_id`.
+//			in: query
+//			type: string
+//			enum: [best, first]
+//			default: best
 //	responses:
 //		"200":
-//			description: OK. Success response with teams progress on items
+//			description: >
+//				OK. Success response with teams progress on items
+//				(cells are `groupTeamProgressFirstAttemptResponseTableCell` when `attempt_view=first`)
 //			schema:
 //				type: array
 //				items:
@@ -118,6 +144,11 @@ func (srv *Service) getTeamProgress(responseWriter http.ResponseWriter, httpRequ
 		return service.ErrInvalidRequest(err)
 	}
 
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return err
+	}
+
 	if !user.CanWatchGroupMembers(store, groupID) {
 		return service.ErrAPIInsufficientAccessRights
 	}
@@ -131,7 +162,7 @@ func (srv *Service) getTeamProgress(responseWriter http.ResponseWriter, httpRequ
 	}
 
 	// Preselect item IDs since we need them to build the results table (there shouldn't be many)
-	orderedItemIDListWithDuplicates, uniqueItemIDs, _, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
+	orderedItemIDListWithDuplicates, uniqueItemIDs, itemOrder, itemsSubQuery := preselectIDsOfVisibleItems(store, itemParentIDs, user)
 
 	// Preselect IDs of end member for that we will calculate the stats.
 	// There should not be too many of end members on one page.
@@ -159,6 +190,31 @@ func (srv *Service) getTeamProgress(responseWriter http.ResponseWriter, httpRequ
 
 	if len(teamIDs) == 0 {
 		render.Respond(responseWriter, httpRequest, []map[string]any{})
+		return nil
+	}
+
+	if attemptSelection == FirstAttempt {
+		var result []*groupTeamProgressFirstAttemptResponseTableCell
+		scanAndBuildProgressResults(
+			joinFirstAttemptResults(
+				store.Groups().
+					Select(`
+						items.id AS item_id,
+						groups.id AS group_id, `+firstAttemptResultFields+`,
+						first_attempt_result.attempt_id AS attempt_id`).
+					Joins(`JOIN items ON items.id IN (SELECT id FROM ? AS item_ids)`, itemsSubQuery),
+				firstAttemptsSubQuery(
+					store, store.Groups().Select("id").Where("id IN (?)", teamIDs).SubQuery(),
+					progressMatrixFirstAttemptTree(store, itemParentIDs, orderedItemIDListWithDuplicates, itemOrder)),
+				"groups.id",
+			).
+				Where("groups.id IN (?)", teamIDs).
+				Order(gorm.Expr(
+					"FIELD(groups.id"+strings.Repeat(", ?", len(teamIDs))+")",
+					teamIDs...)),
+			orderedItemIDListWithDuplicates, len(uniqueItemIDs), &result,
+		)
+		render.Respond(responseWriter, httpRequest, result)
 		return nil
 	}
 
