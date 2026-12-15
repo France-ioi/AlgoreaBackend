@@ -102,33 +102,33 @@ Feature: Display the first-attempt progress of users on a subset of items (group
     And the response body should be, in JSON:
     """
     [
-      {"group_id": "51", "item_id": "100", "attempt_id": "1", "score": 40, "validated": false, "latest_activity_at": "2020-01-01T10:30:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
-      {"group_id": "51", "item_id": "110", "attempt_id": "1", "score": 40, "validated": false, "latest_activity_at": "2020-01-01T10:20:00Z", "hints_requested": 1, "submissions": 2, "time_spent": 7200},
-      {"group_id": "51", "item_id": "120", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "51", "item_id": "130", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "51", "item_id": "200", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "51", "item_id": "210", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "51", "item_id": "100", "participant_id": "51", "attempt_id": "1", "score": 40, "validated": false, "latest_activity_at": "2020-01-01T10:30:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
+      {"group_id": "51", "item_id": "110", "participant_id": "51", "attempt_id": "1", "score": 40, "validated": false, "latest_activity_at": "2020-01-01T10:20:00Z", "hints_requested": 1, "submissions": 2, "time_spent": 7200},
+      {"group_id": "51", "item_id": "120", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "51", "item_id": "130", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "51", "item_id": "200", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "51", "item_id": "210", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
 
-      {"group_id": "53", "item_id": "100", "attempt_id": "0", "score": 50, "validated": false, "latest_activity_at": "2020-01-01T10:40:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
-      {"group_id": "53", "item_id": "110", "attempt_id": "0", "score": 50, "validated": false, "latest_activity_at": "2020-01-01T10:10:00Z", "hints_requested": 2, "submissions": 3, "time_spent": 7200},
-      {"group_id": "53", "item_id": "120", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "53", "item_id": "130", "attempt_id": "1", "score": 20, "validated": false, "latest_activity_at": "2020-01-01T10:15:00Z", "hints_requested": 0, "submissions": 1, "time_spent": 6600},
-      {"group_id": "53", "item_id": "200", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "53", "item_id": "210", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "53", "item_id": "100", "participant_id": "53", "attempt_id": "0", "score": 50, "validated": false, "latest_activity_at": "2020-01-01T10:40:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
+      {"group_id": "53", "item_id": "110", "participant_id": "53", "attempt_id": "0", "score": 50, "validated": false, "latest_activity_at": "2020-01-01T10:10:00Z", "hints_requested": 2, "submissions": 3, "time_spent": 7200},
+      {"group_id": "53", "item_id": "120", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "53", "item_id": "130", "participant_id": "53", "attempt_id": "1", "score": 20, "validated": false, "latest_activity_at": "2020-01-01T10:15:00Z", "hints_requested": 0, "submissions": 1, "time_spent": 6600},
+      {"group_id": "53", "item_id": "200", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "53", "item_id": "210", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
 
-      {"group_id": "55", "item_id": "100", "attempt_id": "1", "score": 30, "validated": false, "latest_activity_at": "2020-01-01T10:30:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
-      {"group_id": "55", "item_id": "110", "attempt_id": "1", "score": 30, "validated": false, "latest_activity_at": "2020-01-01T10:30:00Z", "hints_requested": 0, "submissions": 1, "time_spent": 7200},
-      {"group_id": "55", "item_id": "120", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "55", "item_id": "130", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "55", "item_id": "200", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "55", "item_id": "210", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "55", "item_id": "100", "participant_id": "60", "attempt_id": "1", "score": 30, "validated": false, "latest_activity_at": "2020-01-01T10:30:00Z", "hints_requested": 0, "submissions": 0, "time_spent": 7200},
+      {"group_id": "55", "item_id": "110", "participant_id": "60", "attempt_id": "1", "score": 30, "validated": false, "latest_activity_at": "2020-01-01T10:30:00Z", "hints_requested": 0, "submissions": 1, "time_spent": 7200},
+      {"group_id": "55", "item_id": "120", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "55", "item_id": "130", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "55", "item_id": "200", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "55", "item_id": "210", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
 
-      {"group_id": "57", "item_id": "100", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "57", "item_id": "110", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "57", "item_id": "120", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "57", "item_id": "130", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "57", "item_id": "200", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
-      {"group_id": "57", "item_id": "210", "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0}
+      {"group_id": "57", "item_id": "100", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "57", "item_id": "110", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "57", "item_id": "120", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "57", "item_id": "130", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "57", "item_id": "200", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0},
+      {"group_id": "57", "item_id": "210", "participant_id": null, "attempt_id": null, "score": 0, "validated": false, "latest_activity_at": null, "hints_requested": 0, "submissions": 0, "time_spent": 0}
     ]
     """
 
