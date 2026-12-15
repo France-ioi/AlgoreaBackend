@@ -87,25 +87,12 @@ type idName struct {
 //		"500":
 //			"$ref": "#/responses/internalErrorResponse"
 func (srv *Service) getGroupProgressCSV(responseWriter http.ResponseWriter, httpRequest *http.Request) error {
-	user := srv.GetUser(httpRequest)
-	store := srv.GetStore(httpRequest)
-
-	groupID, err := service.ResolveURLQueryPathInt64Field(httpRequest, "group_id")
-	if err != nil {
-		return service.ErrInvalidRequest(err)
-	}
-
-	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	parents, err := srv.resolveWatchedProgressParents(httpRequest)
 	if err != nil {
 		return err
 	}
-
-	if !user.CanWatchGroupMembers(store, groupID) {
-		return service.ErrAPIInsufficientAccessRights
-	}
-
-	itemParentIDs, err := resolveAndCheckParentIDs(store, httpRequest, user, "result")
-	service.MustNotBeError(err)
+	user, store, groupID := parents.User, parents.Store, parents.GroupID
+	attemptSelection, itemParentIDs := parents.AttemptSelection, parents.ItemParentIDs
 
 	responseWriter.Header().Set("Content-Type", "text/csv")
 	itemParentIDsString := make([]string, len(itemParentIDs))

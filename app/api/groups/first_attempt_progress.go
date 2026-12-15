@@ -50,10 +50,8 @@ func resolveProgressAttemptSelection(httpRequest *http.Request) (ProgressAttempt
 	if !service.URLQueryPathHasField(httpRequest, attemptViewParameter) {
 		return BestAttempts, nil
 	}
-	attemptView, err := service.ResolveURLQueryGetStringField(httpRequest, attemptViewParameter)
-	if err != nil {
-		return BestAttempts, service.ErrInvalidRequest(err)
-	}
+	// The parameter is present (possibly as an empty value: `?attempt_view`).
+	attemptView := httpRequest.URL.Query().Get(attemptViewParameter)
 	if attemptView == "" {
 		return BestAttempts, service.ErrInvalidRequest(errInvalidAttemptView)
 	}
@@ -80,6 +78,46 @@ func progressExportFilenameSuffix(attemptSelection ProgressAttemptSelection, sep
 		return separator + "first_attempt"
 	}
 	return ""
+}
+
+// watchedProgressParents is the shared auth + parent-item context of the progress CSV handlers.
+type watchedProgressParents struct {
+	User             *database.User
+	Store            *database.DataStore
+	GroupID          int64
+	AttemptSelection ProgressAttemptSelection
+	ItemParentIDs    []int64
+}
+
+// resolveWatchedProgressParents loads the common progress-export request context:
+// the caller must be allowed to watch the group's members, and `{parent_item_ids}` must be watchable for results.
+func (srv *Service) resolveWatchedProgressParents(httpRequest *http.Request) (*watchedProgressParents, error) {
+	user := srv.GetUser(httpRequest)
+	store := srv.GetStore(httpRequest)
+
+	groupID, err := service.ResolveURLQueryPathInt64Field(httpRequest, "group_id")
+	if err != nil {
+		return nil, service.ErrInvalidRequest(err)
+	}
+
+	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
+	if err != nil {
+		return nil, err
+	}
+
+	if !user.CanWatchGroupMembers(store, groupID) {
+		return nil, service.ErrAPIInsufficientAccessRights
+	}
+
+	itemParentIDs, err := resolveAndCheckParentIDs(store, httpRequest, user, "result")
+	service.MustNotBeError(err)
+	return &watchedProgressParents{
+		User:             user,
+		Store:            store,
+		GroupID:          groupID,
+		AttemptSelection: attemptSelection,
+		ItemParentIDs:    itemParentIDs,
+	}, nil
 }
 
 // progressMatrixFirstAttemptTree builds the first-attempt item tree of a progress matrix:
@@ -161,8 +199,8 @@ func firstAttemptAnchors(store *database.DataStore, rootIDs []int64) map[int64]i
 // The participants are given by a subquery having an `id` column, bound to the only `?` placeholder of the CTE.
 // Rows having a NULL attempt_id mean that the participant has no first-attempt result.
 func firstAttemptsCTE(nodes []firstAttemptItemNode) string {
-	encodedNodes, err := json.Marshal(nodes)
-	service.MustNotBeError(err)
+	// firstAttemptItemNode only holds ints / *int64; Marshal cannot fail on it.
+	encodedNodes, _ := json.Marshal(nodes)
 	itemTree := `JSON_TABLE('` + string(encodedNodes) + `', "$[*]" COLUMNS(
 		id BIGINT PATH "$.id", parent_id BIGINT PATH "$.parent_id", anchor_id BIGINT PATH "$.anchor_id"))`
 

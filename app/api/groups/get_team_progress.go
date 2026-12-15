@@ -54,7 +54,8 @@ type groupTeamProgressResponseTableCell struct {
 //
 // swagger:model groupTeamProgressFirstAttemptResponseTableCell
 type groupTeamProgressFirstAttemptResponseTableCell struct {
-	groupTeamProgressResponseTableCell `json:",squash"`
+	groupTeamProgressResponseTableCell `json:",squash"` //nolint:tagliatelle // embedded; not a JSON object key
+
 	// The attempt of the team's first-attempt result, null if there is no such result
 	// required:true
 	AttemptID *int64 `json:"attempt_id,string"`
