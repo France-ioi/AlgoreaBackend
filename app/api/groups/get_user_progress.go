@@ -60,7 +60,8 @@ type groupUserProgressResponseTableCell struct {
 //
 // swagger:model groupUserProgressFirstAttemptResponseTableCell
 type groupUserProgressFirstAttemptResponseTableCell struct {
-	groupUserProgressResponseTableCell `json:",squash"`
+	groupUserProgressResponseTableCell `json:",squash"` //nolint:tagliatelle // embedded; not a JSON object key
+
 	// The participant of the first-attempt result: the user or one of his teams, null if there is no such result.
 	// Attempt ids are only meaningful together with this participant.
 	// required:true
