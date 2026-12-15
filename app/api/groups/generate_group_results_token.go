@@ -48,14 +48,6 @@ const groupResultsTokenLifetime = time.Hour
 //			items:
 //				type: integer
 //				format: int64
-//		- name: attempt_view
-//			description: >
-//				`best` (default) or `first`: the attempt selection of the export
-//				(as for `groupGroupProgressWithAnswersZIP`), carried by the token as `attempt_view` ("first" only).
-//			in: query
-//			type: string
-//			enum: [best, first]
-//			default: best
 //	responses:
 //		"201":
 //			"$ref": "#/responses/groupResultsTokenResponse"
@@ -74,11 +66,6 @@ func (srv *Service) generateGroupResultsToken(responseWriter http.ResponseWriter
 	groupID, err := service.ResolveURLQueryPathInt64Field(httpRequest, "group_id")
 	if err != nil {
 		return service.ErrInvalidRequest(err)
-	}
-
-	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
-	if err != nil {
-		return err
 	}
 
 	if !user.CanWatchGroupMembers(store, groupID) {
@@ -102,17 +89,11 @@ func (srv *Service) generateGroupResultsToken(responseWriter http.ResponseWriter
 	expiresIn := int32(groupResultsTokenLifetime / time.Second)
 	expirationTime := time.Now().Add(groupResultsTokenLifetime)
 
-	var attemptView *string
-	if attemptSelection == FirstAttempt {
-		attemptView = new(AttemptViewFirst)
-	}
-
 	groupResultsToken, err := (&token.Token[payloads.GroupResultsToken]{Payload: payloads.GroupResultsToken{
-		UserID:      strconv.FormatInt(user.GroupID, 10),
-		GroupID:     strconv.FormatInt(groupID, 10),
-		ItemIDs:     itemIDs,
-		Exp:         expirationTime.Unix(),
-		AttemptView: attemptView,
+		UserID:  strconv.FormatInt(user.GroupID, 10),
+		GroupID: strconv.FormatInt(groupID, 10),
+		ItemIDs: itemIDs,
+		Exp:     expirationTime.Unix(),
 	}}).Sign(srv.TokenConfig.PrivateKey)
 	service.MustNotBeError(err)
 

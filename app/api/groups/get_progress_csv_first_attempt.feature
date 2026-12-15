@@ -119,25 +119,6 @@ Feature: Export the first-attempt progress of users, teams and groups as CSV (gr
 
     """
 
-  Scenario Outline: Export the best-across-attempts progress of users (<query>)
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/11/user-progress-csv?parent_item_ids=100,200<query>"
-    Then the response code should be 200
-    And the response header "Content-Disposition" should be "attachment; filename=users_progress_for_group_11_and_child_items_of_100_200.csv"
-    And the response body should be:
-    """
-    Login;First name;Last name;Contest;1. Task 110;2. Task 120;3. Task 130;Chapter;1. Task 210
-    alice;;;100;100;100;100;70;70
-    bob;;;60;50;100;90;;
-    carol;;;80;80;;;;
-    dave;;;;;;;;
-
-    """
-  Examples:
-    | query              |
-    |                    |
-    | &attempt_view=best |
-
   Scenario: Export the first-attempt progress of teams
     Given I am the user with id "21"
     When I send a GET request to "/groups/11/team-progress-csv?parent_item_ids=100,200&attempt_view=first"
@@ -151,22 +132,6 @@ Feature: Export the first-attempt progress of users, teams and groups as CSV (gr
 
     """
 
-  Scenario Outline: Export the best-across-attempts progress of teams (<query>)
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/11/team-progress-csv?parent_item_ids=100,200<query>"
-    Then the response code should be 200
-    And the response header "Content-Disposition" should be "attachment; filename=teams_progress_for_group_11_and_child_items_of_100_200.csv"
-    And the response body should be:
-    """
-    Team name;Contest;1. Task 110;2. Task 120;3. Task 130;Chapter;1. Task 210
-    Our Team;80;80;;;;
-
-    """
-  Examples:
-    | query              |
-    |                    |
-    | &attempt_view=best |
-
   Scenario: Export the first-attempt progress of groups
     Given I am the user with id "21"
     When I send a GET request to "/groups/1/group-progress-csv?parent_item_ids=100,200&attempt_view=first"
@@ -179,19 +144,3 @@ Feature: Export the first-attempt progress of users, teams and groups as CSV (gr
     Our Class;30;30;;5;;
 
     """
-
-  Scenario Outline: Export the best-across-attempts progress of groups (<query>)
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/1/group-progress-csv?parent_item_ids=100,200<query>"
-    Then the response code should be 200
-    And the response header "Content-Disposition" should be "attachment; filename=groups_progress_for_group_1_and_child_items_of_100_200.csv"
-    And the response body should be:
-    """
-    Group name;Contest;1. Task 110;2. Task 120;3. Task 130;Chapter;1. Task 210
-    Our Class;60;57.5;50;47.5;17.5;17.5
-
-    """
-  Examples:
-    | query              |
-    |                    |
-    | &attempt_view=best |

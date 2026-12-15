@@ -51,6 +51,8 @@ type RequestedPayload struct {
 	UploadURL string `json:"upload_url"`
 	// UploadExpiresAt is Unix milliseconds (plan §3.3); 0 means unset.
 	UploadExpiresAt int64 `json:"upload_expires_at"`
+	// AttemptView is "first" for the first-attempt export; empty or "best" for the best-across-attempts one.
+	AttemptView string `json:"attempt_view"`
 }
 
 type zipGeneratorFunc func(
@@ -58,7 +60,7 @@ type zipGeneratorFunc func(
 	attemptSelection groups.ProgressAttemptSelection,
 ) (groups.GroupProgressZIPMeta, error)
 
-// authorizedExport is what a valid group results token allows to export.
+// authorizedExport is what a valid group results token allows to export, in the requested attempt view.
 type authorizedExport struct {
 	user             *database.User
 	groupID          int64
@@ -178,12 +180,9 @@ func prepareExport(
 	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey,
 	payload RequestedPayload, completion map[string]any,
 ) (export authorizedExport, ok bool) {
-	if payload.ExportID == "" || payload.Token == "" || payload.UploadURL == "" {
-		setFailure(completion, errorInternal)
-		return authorizedExport{}, false
-	}
-	if payload.UploadExpiresAt > 0 && nowUnixMilliImpl() >= payload.UploadExpiresAt {
-		setFailure(completion, errorUploadFailed)
+	attemptSelection, failCode := checkRequestedPayload(payload)
+	if failCode != "" {
+		setFailure(completion, failCode)
 		return authorizedExport{}, false
 	}
 	if err := ctx.Err(); err != nil {
@@ -191,11 +190,12 @@ func prepareExport(
 		return authorizedExport{}, false
 	}
 
-	export, failCode := resolveAuthorizedExport(store, publicKey, payload.Token, completion)
+	export, failCode = resolveAuthorizedExport(store, publicKey, payload.Token, completion)
 	if failCode != "" {
 		setFailure(completion, failCode)
 		return authorizedExport{}, false
 	}
+	export.attemptSelection = attemptSelection
 	if err := validateHTTPSUploadURL(payload.UploadURL); err != nil {
 		logging.EntryFromContext(ctx).WithError(err).Error("group results export rejected upload_url")
 		setFailure(completion, errorUploadFailed)
@@ -206,6 +206,21 @@ func prepareExport(
 		return authorizedExport{}, false
 	}
 	return export, true
+}
+
+func checkRequestedPayload(payload RequestedPayload) (attemptSelection groups.ProgressAttemptSelection, failCode string) {
+	if payload.ExportID == "" || payload.Token == "" || payload.UploadURL == "" {
+		return groups.BestAttempts, errorInternal
+	}
+	// A malformed attempt_view is a broken request from serverless, like a missing field: hence `internal`.
+	attemptSelection, err := groups.ParseAttemptView(payload.AttemptView)
+	if err != nil {
+		return groups.BestAttempts, errorInternal
+	}
+	if payload.UploadExpiresAt > 0 && nowUnixMilliImpl() >= payload.UploadExpiresAt {
+		return groups.BestAttempts, errorUploadFailed
+	}
+	return attemptSelection, ""
 }
 
 func finishExportUpload(
@@ -296,13 +311,6 @@ func resolveAuthorizedExport(
 	if parseErr != nil {
 		return authorizedExport{}, errorTokenInvalid
 	}
-	if tokenPayload.AttemptView != nil {
-		export.attemptSelection, parseErr = groups.ParseAttemptView(*tokenPayload.AttemptView)
-		if parseErr != nil {
-			return authorizedExport{}, errorTokenInvalid
-		}
-	}
-
 	var loadErr error
 	export.user, loadErr = loadUserByIDImpl(store, userID)
 	if loadErr != nil {

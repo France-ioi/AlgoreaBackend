@@ -2,65 +2,12 @@ package groups
 
 import (
 	"encoding/json"
-	"errors"
-	"net/http"
 
 	"github.com/jinzhu/gorm"
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app/database"
 	"github.com/France-ioi/AlgoreaBackend/v2/app/service"
 )
-
-// ProgressAttemptSelection tells which results of a participant are reported by the progress endpoints.
-type ProgressAttemptSelection int
-
-const (
-	// BestAttempts reports, for each participant and item, the result with the best score across all the attempts.
-	BestAttempts ProgressAttemptSelection = iota
-	// FirstAttempt reports, for each participant and item, only the result of the participant's first attempt:
-	// the lowest attempt id on the nearest ancestor-or-self of the item allowing multiple attempts,
-	// with descendant results taken under that parent attempt (never falling back to a later attempt).
-	FirstAttempt
-)
-
-// Values of the `attempt_view` query parameter (and of the group results token's `attempt_view`).
-const (
-	AttemptViewBest  = "best"
-	AttemptViewFirst = "first"
-)
-
-const attemptViewParameter = "attempt_view"
-
-var errInvalidAttemptView = errors.New("wrong value for attempt_view (should be one of: best, first)")
-
-// ParseAttemptView converts an `attempt_view` value into an attempt selection ("" means `best`).
-func ParseAttemptView(attemptView string) (ProgressAttemptSelection, error) {
-	switch attemptView {
-	case "", AttemptViewBest:
-		return BestAttempts, nil
-	case AttemptViewFirst:
-		return FirstAttempt, nil
-	default:
-		return BestAttempts, errInvalidAttemptView
-	}
-}
-
-// resolveProgressAttemptSelection reads the optional `attempt_view` query parameter (`best` by default, or `first`).
-func resolveProgressAttemptSelection(httpRequest *http.Request) (ProgressAttemptSelection, error) {
-	if !service.URLQueryPathHasField(httpRequest, attemptViewParameter) {
-		return BestAttempts, nil
-	}
-	// The parameter is present (possibly as an empty value: `?attempt_view`).
-	attemptView := httpRequest.URL.Query().Get(attemptViewParameter)
-	if attemptView == "" {
-		return BestAttempts, service.ErrInvalidRequest(errInvalidAttemptView)
-	}
-	attemptSelection, err := ParseAttemptView(attemptView)
-	if err != nil {
-		return BestAttempts, service.ErrInvalidRequest(err)
-	}
-	return attemptSelection, nil
-}
 
 // firstAttemptItemNode is an item of the tree along which first attempts are selected.
 // Roots have an anchor (their nearest ancestor-or-self allowing multiple attempts, or themselves),
@@ -69,55 +16,6 @@ type firstAttemptItemNode struct {
 	ID       int64  `json:"id"`
 	ParentID *int64 `json:"parent_id,omitempty"`
 	AnchorID int64  `json:"anchor_id,omitempty"`
-}
-
-// progressExportFilenameSuffix marks the names of exported files with the attempt selection
-// (nothing for the default best-across-attempts selection).
-func progressExportFilenameSuffix(attemptSelection ProgressAttemptSelection, separator string) string {
-	if attemptSelection == FirstAttempt {
-		return separator + "first_attempt"
-	}
-	return ""
-}
-
-// watchedProgressParents is the shared auth + parent-item context of the progress CSV handlers.
-type watchedProgressParents struct {
-	User             *database.User
-	Store            *database.DataStore
-	GroupID          int64
-	AttemptSelection ProgressAttemptSelection
-	ItemParentIDs    []int64
-}
-
-// resolveWatchedProgressParents loads the common progress-export request context:
-// the caller must be allowed to watch the group's members, and `{parent_item_ids}` must be watchable for results.
-func (srv *Service) resolveWatchedProgressParents(httpRequest *http.Request) (*watchedProgressParents, error) {
-	user := srv.GetUser(httpRequest)
-	store := srv.GetStore(httpRequest)
-
-	groupID, err := service.ResolveURLQueryPathInt64Field(httpRequest, "group_id")
-	if err != nil {
-		return nil, service.ErrInvalidRequest(err)
-	}
-
-	attemptSelection, err := resolveProgressAttemptSelection(httpRequest)
-	if err != nil {
-		return nil, err
-	}
-
-	if !user.CanWatchGroupMembers(store, groupID) {
-		return nil, service.ErrAPIInsufficientAccessRights
-	}
-
-	itemParentIDs, err := resolveAndCheckParentIDs(store, httpRequest, user, "result")
-	service.MustNotBeError(err)
-	return &watchedProgressParents{
-		User:             user,
-		Store:            store,
-		GroupID:          groupID,
-		AttemptSelection: attemptSelection,
-		ItemParentIDs:    itemParentIDs,
-	}, nil
 }
 
 // progressMatrixFirstAttemptTree builds the first-attempt item tree of a progress matrix:
