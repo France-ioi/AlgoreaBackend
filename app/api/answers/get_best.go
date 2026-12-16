@@ -131,8 +131,7 @@ func (srv *Service) getBestAnswer(responseWriter http.ResponseWriter, httpReques
 	return nil
 }
 
-// optionalAttemptID reads attempt_id when the query contains it.
-// A missing parameter leaves the best answer chosen among all attempts.
+// A missing attempt_id leaves the best answer chosen among all attempts, rather than failing the request.
 func optionalAttemptID(httpRequest *http.Request) (attemptID int64, isSet bool, err error) {
 	if len(httpRequest.URL.Query()["attempt_id"]) == 0 {
 		return 0, false, nil
