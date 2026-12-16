@@ -84,3 +84,27 @@ Feature: Get the best answer - robustness
     When I send a GET request to "/items/210/best-answer?watched_group_id=13"
     Then the response code should be 403
     And the response error message should contain "Insufficient access rights"
+
+  Scenario: Invalid attempt_id
+    Given I am the user with id "11"
+    When I send a GET request to "/items/210/best-answer?attempt_id=abc"
+    Then the response code should be 400
+    And the response error message should contain "Wrong value for attempt_id (should be int64)"
+
+  Scenario: User doesn't have sufficient access rights to the item, with attempt_id
+    Given I am the user with id "11"
+    When I send a GET request to "/items/200/best-answer?attempt_id=1"
+    Then the response code should be 403
+    And the response error message should contain "Insufficient access rights"
+
+  Scenario: The user is not allowed to watch the participant, with attempt_id
+    Given I am the user with id "11"
+    When I send a GET request to "/items/210/best-answer?watched_group_id=13&attempt_id=2"
+    Then the response code should be 403
+    And the response error message should contain "No rights to watch for watched_group_id"
+
+  Scenario: The user is not allowed to watch "answer" of the item, with attempt_id
+    Given I am the user with id "12"
+    When I send a GET request to "/items/210/best-answer?watched_group_id=13&attempt_id=2"
+    Then the response code should be 403
+    And the response error message should contain "Insufficient access rights"
