@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.73.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.72.0...v2.73.0) - 2026-12-17
+
+- the async group results export uses an optional `filename` from `group_results_export_requested` as the ZIP name
+
 ## [v2.72.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.71.0...v2.72.0) - 2026-12-17
 
 - add optional `attempt_id` query parameter on `GET /items/{item_id}/best-answer`, to return the best graded submission of that attempt instead of the best across all attempts
