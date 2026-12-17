@@ -31,7 +31,11 @@ type Event struct {
 | `thread_status_changed` | Help thread status changed |
 | `user_authenticated` | Login-module auth (code login) |
 | `propagation_requested` | Async perm/results work; payload `types` is observational — worker always runs both |
-| `group_results_export_completed` | Async ZIP export finished; payload `export_id`, `status`, `token`, metadata, optional `error` (`too_many_entries`, `token_invalid`, `upload_failed`, `internal` — also for a malformed inbound `group_results_export_requested`, e.g. missing field or `attempt_view` other than `best`/`first`). Worker uses `Application.ContextWithEventDispatcher` |
+| `group_results_export_completed` | Async ZIP export finished; payload `export_id`, `status`, `token`, metadata, optional `error` (`too_many_entries`, `token_invalid`, `upload_failed`, `internal` — also for a malformed inbound `group_results_export_requested`, e.g. missing field or `attempt_view` other than `best`/`first`). On success, `filename` is the inbound `filename` when that field is set, otherwise the name built with the ZIP. Worker uses `Application.ContextWithEventDispatcher` |
+
+## Group-results export worker
+
+Inbound `group_results_export_requested` (serverless) carries `export_id`, `token`, `upload_url`, `upload_expires_at`, optional `attempt_view` (`best` | `first`; absent means best), and `filename`: the ZIP name signed into the presigned PUT. The worker sends `filename` as the PUT `Content-Disposition` and copies it onto the completion event. An event with no `filename` (published before that field) uses the locally built name, which is what those presigns signed.
 
 ## Config
 

@@ -295,7 +295,7 @@ func TestRun_Success(t *testing.T) {
 		return nil
 	}
 
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID:  "export-1",
 		Token:     tokenStr,
 		UploadURL: "https://upload.example/put",
@@ -321,6 +321,75 @@ func TestRun_Success(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.Equal(t, "210", items[0]["id"])
 	assert.Equal(t, "Chapitre 1", items[0]["title"])
+}
+
+func TestRun_PutUsesSignedFilenameOrTheLocalName(t *testing.T) {
+	const (
+		localName  = "groups_progress_with_answers_for_group-11-and_child_items_of-210.zip"
+		signedName = "groups_progress_with_answers_for_group-11-and_child_items_of-210-first_attempt.zip"
+	)
+	tokenStr := signedGroupResultsToken(t, &payloads.GroupResultsToken{
+		UserID: "21", GroupID: "11", ItemIDs: []string{"210"}, Exp: time.Now().Add(time.Hour).Unix(),
+	})
+
+	tests := []struct {
+		name              string
+		payloadFilename   string
+		wantDisposition   string
+		wantEventFilename string
+	}{
+		{
+			name:              "signed filename",
+			payloadFilename:   signedName,
+			wantDisposition:   `attachment; filename="groups_progress_with_answers_for_group-11-and_child_items_of-210-first_attempt.zip"`,
+			wantEventFilename: signedName,
+		},
+		{
+			name:              "absent filename",
+			payloadFilename:   "",
+			wantDisposition:   `attachment; filename="groups_progress_with_answers_for_group-11-and_child_items_of-210.zip"`,
+			wantEventFilename: localName,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var gotDisposition string
+			server := httptest.NewTLSServer(http.HandlerFunc(func(responseWriter http.ResponseWriter, req *http.Request) {
+				gotDisposition = req.Header.Get("Content-Disposition")
+				responseWriter.WriteHeader(http.StatusOK)
+			}))
+			defer server.Close()
+
+			oldLoad, oldGen, oldClient := loadUserByIDImpl, generateZIPImpl, httpClient
+			defer func() { loadUserByIDImpl, generateZIPImpl, httpClient = oldLoad, oldGen, oldClient }()
+			httpClient = tlsUploadClient(server)
+			loadUserByIDImpl = func(_ *database.DataStore, _ int64) (*database.User, error) {
+				return &database.User{GroupID: 21, Login: "owner"}, nil
+			}
+			generateZIPImpl = func(
+				writer io.Writer, _ *database.DataStore, _ *database.User, _ int64, _ []int64,
+				_ groups.ProgressAttemptSelection,
+			) (groups.GroupProgressZIPMeta, error) {
+				_, _ = writer.Write([]byte("PK\x03\x04fake-zip"))
+				return groups.GroupProgressZIPMeta{Filename: localName, GroupName: "Classe 3B"}, nil
+			}
+
+			ctx, mock := testContextWithMockDispatcher(t)
+			err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
+				ExportID:  "export-1",
+				Token:     tokenStr,
+				UploadURL: server.URL,
+				Filename:  tt.payloadFilename,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantDisposition, gotDisposition)
+			events := mock.GetEvents()
+			require.Len(t, events, 1)
+			assert.Equal(t, statusSuccess, events[0].Payload["status"])
+			assert.Equal(t, tt.wantEventFilename, events[0].Payload["filename"])
+		})
+	}
 }
 
 func TestRun_ExportsTheFirstAttemptsWhenThePayloadSaysSo(t *testing.T) {
@@ -351,7 +420,7 @@ func TestRun_ExportsTheFirstAttemptsWhenThePayloadSaysSo(t *testing.T) {
 	}
 	uploadZIPImpl = func(context.Context, string, string, string, int64) error { return nil }
 
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID:    "export-1",
 		Token:       tokenStr,
 		UploadURL:   "https://upload.example/put",
@@ -580,7 +649,7 @@ func TestRun_FailurePaths(t *testing.T) {
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
 			}
-			err := Run(ctx, nil, publicKey, tt.payload)
+			err := Run(ctx, nil, publicKey, &tt.payload)
 			require.NoError(t, err)
 			events := mock.GetEvents()
 			require.Len(t, events, 1)
@@ -633,7 +702,7 @@ func TestRun_RecoversPanicAndDispatches(t *testing.T) {
 		panic("unexpected")
 	}
 
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID: "e", Token: tokenStr, UploadURL: "https://x.example/put",
 	})
 	require.NoError(t, err)
@@ -664,7 +733,7 @@ func TestRun_StatFailureAfterClose(t *testing.T) {
 		t.Cleanup(func() { _ = os.Remove(name + ".moved") })
 		return groups.GroupProgressZIPMeta{Filename: "f.zip"}, nil
 	}
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID: "e", Token: tokenStr, UploadURL: "https://x.example/put",
 	})
 	require.NoError(t, err)
@@ -692,7 +761,7 @@ func TestRun_CloseError(t *testing.T) {
 		require.NoError(t, file.Close())
 		return groups.GroupProgressZIPMeta{Filename: "f.zip"}, nil
 	}
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID: "e", Token: tokenStr, UploadURL: "https://x.example/put",
 	})
 	require.NoError(t, err)
@@ -788,7 +857,7 @@ func TestRun_ContextCanceledAfterAuth(t *testing.T) {
 		cancel()
 		return &database.User{GroupID: 21}, nil
 	}
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID: "e", Token: tokenStr, UploadURL: "https://x.example/put",
 	})
 	require.NoError(t, err)
@@ -814,7 +883,7 @@ func TestRun_ContextCanceledAfterZIP(t *testing.T) {
 		cancel()
 		return groups.GroupProgressZIPMeta{Filename: "f.zip", GroupName: "g"}, nil
 	}
-	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), RequestedPayload{
+	err := Run(ctx, nil, tokentest.AlgoreaPlatformPublicKeyParsed(), &RequestedPayload{
 		ExportID: "e", Token: tokenStr, UploadURL: "https://x.example/put",
 	})
 	require.NoError(t, err)

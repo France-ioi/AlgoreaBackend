@@ -45,6 +45,7 @@ const (
 )
 
 // RequestedPayload is the inbound EventBridge payload for group_results_export_requested.
+// Callers pass a pointer: the struct is past the pass-by-value size limit.
 type RequestedPayload struct {
 	ExportID  string `json:"export_id"`
 	Token     string `json:"token"`
@@ -53,6 +54,9 @@ type RequestedPayload struct {
 	UploadExpiresAt int64 `json:"upload_expires_at"`
 	// AttemptView is "first" for the first-attempt export; empty or "best" for the best-across-attempts one.
 	AttemptView string `json:"attempt_view"`
+	// Filename is the name serverless signed into the presigned PUT's Content-Disposition.
+	// Empty on events published before that field existed.
+	Filename string `json:"filename"`
 }
 
 type zipGeneratorFunc func(
@@ -104,7 +108,7 @@ func newUploadHTTPClient() *http.Client {
 // Export failures are reported via the completion event; Run returns nil so EventBridge does not
 // re-run after a completed failure dispatch. Panics are recovered into error=internal.
 func Run(
-	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey, payload RequestedPayload,
+	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey, payload *RequestedPayload,
 ) (err error) {
 	ctx, cancel := contextWithExportDeadline(ctx, payload.UploadExpiresAt)
 	defer cancel()
@@ -146,7 +150,7 @@ func contextWithExportDeadline(ctx context.Context, uploadExpiresAtMs int64) (co
 
 func runExport(
 	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey,
-	payload RequestedPayload, completion map[string]any,
+	payload *RequestedPayload, completion map[string]any,
 ) (tempPath string) {
 	export, ok := prepareExport(ctx, store, publicKey, payload, completion)
 	if !ok {
@@ -172,13 +176,18 @@ func runExport(
 		return tempPath
 	}
 
+	// Empty when the event predates the field: the presign then signed the name this process builds.
+	// When set, it is that signed name. Rebuilding it is what turned the first-attempt suffix into a 403.
+	if payload.Filename != "" {
+		meta.Filename = payload.Filename
+	}
 	finishExportUpload(ctx, payload.UploadURL, tempPath, meta, completion)
 	return tempPath
 }
 
 func prepareExport(
 	ctx context.Context, store *database.DataStore, publicKey *rsa.PublicKey,
-	payload RequestedPayload, completion map[string]any,
+	payload *RequestedPayload, completion map[string]any,
 ) (export authorizedExport, ok bool) {
 	attemptSelection, failCode := checkRequestedPayload(payload)
 	if failCode != "" {
@@ -208,7 +217,7 @@ func prepareExport(
 	return export, true
 }
 
-func checkRequestedPayload(payload RequestedPayload) (attemptSelection groups.ProgressAttemptSelection, failCode string) {
+func checkRequestedPayload(payload *RequestedPayload) (attemptSelection groups.ProgressAttemptSelection, failCode string) {
 	if payload.ExportID == "" || payload.Token == "" || payload.UploadURL == "" {
 		return groups.BestAttempts, errorInternal
 	}
@@ -246,7 +255,7 @@ func finishExportUpload(
 	setSuccess(completion, meta, sizeBytes)
 }
 
-func newFailureCompletion(payload RequestedPayload) map[string]any {
+func newFailureCompletion(payload *RequestedPayload) map[string]any {
 	return map[string]any{
 		"export_id":  payload.ExportID,
 		"status":     statusFailure,

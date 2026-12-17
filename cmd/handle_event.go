@@ -116,12 +116,12 @@ func handleGroupResultsExportRequested(
 
 	tokenConfig, err := app.TokenConfig(application.Config)
 	if err != nil {
-		dispatchExportFailureCompletion(ctx, payload, "internal")
+		dispatchExportFailureCompletion(ctx, &payload, "internal")
 		return fmt.Errorf("unable to load token config: %w", err)
 	}
 
 	store := database.NewDataStore(application.Database)
-	return groupresultsexport.Run(ctx, store, tokenConfig.PublicKey, payload)
+	return groupresultsexport.Run(ctx, store, tokenConfig.PublicKey, &payload)
 }
 
 func dispatchRecoverableExportFailure(ctx context.Context, payloadRaw json.RawMessage) {
@@ -132,14 +132,14 @@ func dispatchRecoverableExportFailure(ctx context.Context, payloadRaw json.RawMe
 	if err := json.Unmarshal(payloadRaw, &partial); err != nil || partial.ExportID == "" || partial.Token == "" {
 		return
 	}
-	dispatchExportFailureCompletion(ctx, groupresultsexport.RequestedPayload{
+	dispatchExportFailureCompletion(ctx, &groupresultsexport.RequestedPayload{
 		ExportID: partial.ExportID,
 		Token:    partial.Token,
 	}, "internal")
 }
 
 func dispatchExportFailureCompletion(
-	ctx context.Context, payload groupresultsexport.RequestedPayload, errorCode string,
+	ctx context.Context, payload *groupresultsexport.RequestedPayload, errorCode string,
 ) {
 	if payload.ExportID == "" || payload.Token == "" {
 		return

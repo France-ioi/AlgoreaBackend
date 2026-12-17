@@ -59,7 +59,7 @@ func TestHandleEventJSON_GroupResultsExportRequested(t *testing.T) {
 	ctx, _, hook := logging.NewContextWithNewMockLogger()
 	var ran bool
 	monkey.Patch(groupresultsexport.Run, func(
-		ctx context.Context, _ *database.DataStore, _ *rsa.PublicKey, payload groupresultsexport.RequestedPayload,
+		ctx context.Context, _ *database.DataStore, _ *rsa.PublicKey, payload *groupresultsexport.RequestedPayload,
 	) error {
 		ran = true
 		assert.Equal(t, "inbound-req-id", middleware.GetReqID(ctx))
@@ -105,7 +105,7 @@ func TestHandleEventJSON_MissingRequestID(t *testing.T) {
 	ctx, mockDispatcher := testContextWithMockDispatcher(t)
 	var ran bool
 	monkey.Patch(groupresultsexport.Run, func(
-		context.Context, *database.DataStore, *rsa.PublicKey, groupresultsexport.RequestedPayload,
+		context.Context, *database.DataStore, *rsa.PublicKey, *groupresultsexport.RequestedPayload,
 	) error {
 		ran = true
 		return nil
@@ -226,7 +226,7 @@ func TestHandleGroupResultsExportRequested_RunError(t *testing.T) {
 		return &token.Config{PublicKey: tokentest.AlgoreaPlatformPublicKeyParsed()}, nil
 	})
 	monkey.Patch(groupresultsexport.Run, func(
-		context.Context, *database.DataStore, *rsa.PublicKey, groupresultsexport.RequestedPayload,
+		context.Context, *database.DataStore, *rsa.PublicKey, *groupresultsexport.RequestedPayload,
 	) error {
 		return expected
 	})
@@ -272,7 +272,7 @@ func TestRunHandleEventCommand_Success(t *testing.T) {
 	})
 	var ran bool
 	monkey.Patch(groupresultsexport.Run, func(
-		ctx context.Context, _ *database.DataStore, _ *rsa.PublicKey, _ groupresultsexport.RequestedPayload,
+		ctx context.Context, _ *database.DataStore, _ *rsa.PublicKey, _ *groupresultsexport.RequestedPayload,
 	) error {
 		ran = true
 		assert.NotNil(t, event.DispatcherFromContext(ctx))
