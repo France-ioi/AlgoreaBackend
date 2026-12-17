@@ -1,6 +1,10 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.72.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.71.0...v2.72.0) - 2026-12-17
+
+- add optional `attempt_id` query parameter on `GET /items/{item_id}/best-answer`, to return the best graded submission of that attempt instead of the best across all attempts
+
 ## [v2.71.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.70.2...v2.71.0) - 2026-12-15
 
 - add optional `attempt_view=first|best` query parameter (default `best`) on `GET /groups/{group_id}/user-progress`, `GET /groups/{group_id}/team-progress` and `GET /groups/{group_id}/group-progress`, to return results of the first attempt (lowest attempt id on the nearest multi-attempt ancestor) instead of the best result across attempts; with `attempt_view=first`, user-progress and team-progress cells also include `attempt_id`, and user-progress cells include `participant_id` (the user or the team whose result was selected)
