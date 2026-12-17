@@ -221,7 +221,7 @@ func checkRequestedPayload(payload *RequestedPayload) (attemptSelection groups.P
 	if payload.ExportID == "" || payload.Token == "" || payload.UploadURL == "" {
 		return groups.BestAttempts, errorInternal
 	}
-	// A malformed attempt_view is a broken request from serverless, like a missing field: hence `internal`.
+	// A malformed attempt_view is a broken inbound event, like a missing field: hence `internal`.
 	attemptSelection, err := groups.ParseAttemptView(payload.AttemptView)
 	if err != nil {
 		return groups.BestAttempts, errorInternal
@@ -417,7 +417,7 @@ func validateHTTPSUploadURL(uploadURL string) error {
 }
 
 // contentDispositionAttachment formats Content-Disposition for the S3 presigned PUT.
-// Must match serverless exactly: attachment; filename="<name>" (RFC 6266 / plan §3.4),
+// Must match the signed header exactly: attachment; filename="<name>" (RFC 6266 / plan §3.4),
 // not Go %q quoting which escapes differently.
 func contentDispositionAttachment(filename string) string {
 	//nolint:gocritic // sprintfQuotedString: must match S3 presign, not Go %q
