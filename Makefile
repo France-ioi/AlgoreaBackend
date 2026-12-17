@@ -114,6 +114,9 @@ lint:
 	$(MAKE) $(GOLANGCILINT)
 	$(GOLANGCILINT) run -v --timeout 10m0s
 
+check-feature-names:
+	./tools/check-feature-names.sh
+
 govulncheck:
 	@set -eu; \
 	tmpdir=$$(mktemp -d); \
@@ -178,4 +181,4 @@ $(SCHEMASPY):
 	curl -sfL -o $(SCHEMASPY) https://github.com/schemaspy/schemaspy/releases/download/v6.2.4/schemaspy-6.2.4.jar
 
 .FORCE: # force the rule using it to always re-run
-.PHONY: all build gen-keys db-restore db-migrate db-migrate-undo db-recompute test test-unit test-bdd lint govulncheck govulncheck-filter-test dbdoc clean linux-build version
+.PHONY: all build gen-keys db-restore db-migrate db-migrate-undo db-recompute test test-unit test-bdd lint check-feature-names govulncheck govulncheck-filter-test dbdoc clean linux-build version

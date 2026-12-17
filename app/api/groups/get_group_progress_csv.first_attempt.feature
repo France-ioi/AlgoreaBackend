@@ -1,4 +1,4 @@
-Feature: Export the first-attempt progress of users, teams and groups as CSV (groupUserProgressCSV, groupTeamProgressCSV, groupGroupProgressCSV with attempt_view=first)
+Feature: Export the first-attempt progress of a group on a subset of items as a CSV file (groupGroupProgressCSV with attempt_view=first)
   Background:
     Given the database has the following table "groups":
       | id | type  | name      |
@@ -102,35 +102,6 @@ Feature: Export the first-attempt progress of users, teams and groups as CSV (gr
       | 130     | fr           | Task 130 |
       | 200     | fr           | Chapter  |
       | 210     | fr           | Task 210 |
-
-  Scenario: Export the first-attempt progress of users
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/11/user-progress-csv?parent_item_ids=100,200&attempt_view=first"
-    Then the response code should be 200
-    And the response header "Content-Type" should be "text/csv"
-    And the response header "Content-Disposition" should be "attachment; filename=users_progress_for_group_11_and_child_items_of_100_200_first_attempt.csv"
-    And the response body should be:
-    """
-    Login;First name;Last name;Contest;1. Task 110;2. Task 120;3. Task 130;Chapter;1. Task 210
-    alice;;;40;40;;;;
-    bob;;;50;50;;20;;
-    carol;;;30;30;;;;
-    dave;;;;;;;;
-
-    """
-
-  Scenario: Export the first-attempt progress of teams
-    Given I am the user with id "21"
-    When I send a GET request to "/groups/11/team-progress-csv?parent_item_ids=100,200&attempt_view=first"
-    Then the response code should be 200
-    And the response header "Content-Type" should be "text/csv"
-    And the response header "Content-Disposition" should be "attachment; filename=teams_progress_for_group_11_and_child_items_of_100_200_first_attempt.csv"
-    And the response body should be:
-    """
-    Team name;Contest;1. Task 110;2. Task 120;3. Task 130;Chapter;1. Task 210
-    Our Team;30;30;;;;
-
-    """
 
   Scenario: Export the first-attempt progress of groups
     Given I am the user with id "21"

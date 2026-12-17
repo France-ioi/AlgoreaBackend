@@ -10,11 +10,18 @@
 
 ## Feature file naming
 
+The part of the file name before the first `.` is the operation and must match a `.go` handler in the same folder (`list_answers.with_author_id.feature` needs `list_answers.go`). `make check-feature-names` enforces that in CI.
+
+What follows the operation:
+
 | Pattern | Role |
 |---------|------|
-| `<operation>.feature` | Happy paths |
+| `<operation>.feature` | Happy paths of the operation |
 | `<operation>.robustness.feature` | Authz/authn failures, validation, rule violations |
-| `<operation>.<aspect>.feature` | Split by aspect (`access`, `pagination`, `visibility`, …) when large |
+| `<operation>.<aspect>.feature` | One `snake_case` facet of the same operation, when it is large enough to live apart |
+| `<operation>.<aspect>.robustness.feature` | Robustness cases of that aspect (aspect comes before `robustness`) |
+
+`<aspect>` is a query parameter or mode (`first_attempt`, `with_author_id`, `attempt_filter`), a response field (`can_request_help_to`), a behaviour (`pagination`, `visibility`, `access`, `tiebreaking`, `sync_propagation`), or `security`. It never names another operation, and one file covers one operation only.
 
 ## Commands
 
