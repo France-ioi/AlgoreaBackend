@@ -45,6 +45,10 @@ Background:
     | 1          | 13             | 210     |
     | 1          | 11             | 210     |
     | 1          | 100            | 210     |
+    | 4          | 11             | 200     |
+    | 5          | 11             | 200     |
+    | 2          | 13             | 210     |
+    | 2          | 100            | 210     |
   And the database has the following table "answers":
     | id  | author_id | participant_id | attempt_id | item_id | type       | state    | answer    | created_at          |
     | 101 | 11        | 11             | 1          | 200     | Submission | State101 | print(1)  | 2020-01-01 06:00:00 |
@@ -58,6 +62,14 @@ Background:
     | 109 | 11        | 11             | 1          | 210     | Submission | State109 | print(9)  | 2020-01-01 14:00:00 |
     | 110 | 100       | 100            | 1          | 200     | Submission | State110 | print(10) | 2020-01-01 15:00:00 |
     | 111 | 100       | 100            | 1          | 210     | Submission | State111 | print(11) | 2020-01-01 16:00:00 |
+    | 112 | 11        | 11             | 1          | 200     | Current    | State112 | print(12) | 2020-01-01 06:30:00 |
+    | 113 | 11        | 11             | 1          | 200     | Saved      | State113 | print(13) | 2020-01-01 06:31:00 |
+    | 114 | 11        | 11             | 1          | 200     | Submission | State114 | print(14) | 2020-01-01 06:32:00 |
+    | 115 | 11        | 11             | 4          | 200     | Submission | State115 | print(15) | 2020-01-01 17:00:00 |
+    | 116 | 11        | 11             | 4          | 200     | Submission | State116 | print(16) | 2020-01-01 18:00:00 |
+    | 117 | 11        | 11             | 5          | 200     | Submission | State117 | print(17) | 2020-01-01 19:00:00 |
+    | 118 | 11        | 13             | 2          | 210     | Submission | State118 | print(18) | 2020-01-01 20:00:00 |
+    | 119 | 100       | 100            | 2          | 210     | Submission | State119 | print(19) | 2020-01-01 21:00:00 |
   And the database has the following table "gradings":
     | answer_id | score | graded_at           |
     | 101       | 91    | 2020-01-01 06:00:01 |
@@ -71,6 +83,12 @@ Background:
     | 109       | 96    | 2020-01-01 14:00:01 |
     | 110       | 100   | 2020-01-01 15:00:01 |
     | 111       | 100   | 2020-01-01 16:00:01 |
+    | 112       | 100   | 2020-01-01 06:30:01 |
+    | 113       | 100   | 2020-01-01 06:31:01 |
+    | 115       | 90    | 2020-01-01 17:00:01 |
+    | 116       | 90    | 2020-01-01 18:00:01 |
+    | 118       | 50    | 2020-01-01 20:00:01 |
+    | 119       | 100   | 2020-01-01 21:00:01 |
 
   Scenario: User has access to the item and retrieves his best answer
     Given I am the user with id "11"
@@ -123,3 +141,105 @@ Background:
     Given I am the user with id "21"
     When I send a GET request to "/items/210/best-answer?watched_group_id=15"
     Then the response code should be 404
+
+  Scenario: Self mode with attempt_id returns that attempt's best graded submission
+    Given I am the user with id "11"
+    When I send a GET request to "/items/200/best-answer?attempt_id=1"
+    Then the response code should be 200
+    And the response body should be, in JSON:
+    """
+    {
+      "id": "101",
+      "attempt_id": "1",
+      "participant_id": "11",
+      "score": 91.0,
+      "answer": "print(1)",
+      "state": "State101",
+      "created_at": "2020-01-01T06:00:00Z",
+      "type": "Submission",
+      "item_id": "200",
+      "author_id": "11",
+      "graded_at": "2020-01-01T06:00:01Z"
+    }
+    """
+
+  Scenario: Equally scored submissions of an attempt are broken by the most recent created_at
+    Given I am the user with id "11"
+    When I send a GET request to "/items/200/best-answer?attempt_id=4"
+    Then the response code should be 200
+    And the response body should be, in JSON:
+    """
+    {
+      "id": "116",
+      "attempt_id": "4",
+      "participant_id": "11",
+      "score": 90.0,
+      "answer": "print(16)",
+      "state": "State116",
+      "created_at": "2020-01-01T18:00:00Z",
+      "type": "Submission",
+      "item_id": "200",
+      "author_id": "11",
+      "graded_at": "2020-01-01T18:00:01Z"
+    }
+    """
+
+  Scenario: Watching mode with attempt_id returns that attempt, not the participant's overall best
+    Given I am the user with id "21"
+    When I send a GET request to "/items/210/best-answer?watched_group_id=13&attempt_id=2"
+    Then the response code should be 200
+    And the response body should be, in JSON:
+    """
+    {
+      "id": "118",
+      "attempt_id": "2",
+      "participant_id": "13",
+      "score": 50.0,
+      "answer": "print(18)",
+      "state": "State118",
+      "created_at": "2020-01-01T20:00:00Z",
+      "type": "Submission",
+      "item_id": "210",
+      "author_id": "11",
+      "graded_at": "2020-01-01T20:00:01Z"
+    }
+    """
+
+  Scenario: Another participant's answer with the same attempt id is not returned
+    Given I am the user with id "21"
+    When I send a GET request to "/items/210/best-answer?watched_group_id=13&attempt_id=1"
+    Then the response code should be 200
+    And the response body should be, in JSON:
+    """
+    {
+      "id": "107",
+      "attempt_id": "1",
+      "participant_id": "13",
+      "score": 98.0,
+      "answer": "print(7)",
+      "state": "State107",
+      "created_at": "2020-01-01T12:00:00Z",
+      "type": "Submission",
+      "item_id": "210",
+      "author_id": "11",
+      "graded_at": "2020-01-01T12:00:01Z"
+    }
+    """
+
+  Scenario: Should return a 404 when the attempt has no graded submission
+    Given I am the user with id "11"
+    When I send a GET request to "/items/200/best-answer?attempt_id=5"
+    Then the response code should be 404
+    And the response error message should contain "No answer found"
+
+  Scenario: Should return a 404 when the attempt does not exist for the participant
+    Given I am the user with id "11"
+    When I send a GET request to "/items/200/best-answer?attempt_id=999"
+    Then the response code should be 404
+    And the response error message should contain "No answer found"
+
+  Scenario: Should return a 404 when the watched participant has no graded submission on the attempt
+    Given I am the user with id "21"
+    When I send a GET request to "/items/210/best-answer?watched_group_id=13&attempt_id=999"
+    Then the response code should be 404
+    And the response error message should contain "No answer found"
