@@ -28,7 +28,6 @@ func (srv *Service) SetRoutes(router chi.Router) {
 	router.Post("/answers", service.AppHandler(srv.submit).ServeHTTP)
 
 	routerWithAuth := router.With(auth.UserMiddleware(srv.Base))
-	routerWithAuth.Get("/items/{item_id}/answers", service.AppHandler(srv.listAnswers).ServeHTTP)
 	routerWithAuth.Get("/items/{item_id}/best-answer", service.AppHandler(srv.getBestAnswer).ServeHTTP)
 	routerWithAuth.Get("/answers/{answer_id}", service.AppHandler(srv.getAnswer).ServeHTTP)
 	routerWithAuth.Post("/answers/{answer_id}/generate-task-token", service.AppHandler(srv.generateTaskToken).ServeHTTP)
