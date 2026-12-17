@@ -35,7 +35,7 @@ type Event struct {
 
 ## Group-results export worker
 
-Inbound `group_results_export_requested` (serverless) carries `export_id`, `token`, `upload_url`, `upload_expires_at`, optional `attempt_view` (`best` | `first`; absent means best), and `filename`: the ZIP name signed into the presigned PUT. The worker sends `filename` as the PUT `Content-Disposition` and copies it onto the completion event. An event with no `filename` (published before that field) uses the locally built name, which is what those presigns signed.
+Inbound `group_results_export_requested` carries `export_id`, `token`, `upload_url`, `upload_expires_at`, optional `attempt_view` (`best` | `first`; absent means best), and `filename`: the ZIP name signed into the presigned PUT. The worker sends `filename` as the PUT `Content-Disposition` and copies it onto the completion event. An event with no `filename` (published before that field) uses the locally built name, which is what those presigns signed.
 
 ## Config
 

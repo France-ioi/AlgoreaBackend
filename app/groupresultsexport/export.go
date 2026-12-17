@@ -54,7 +54,7 @@ type RequestedPayload struct {
 	UploadExpiresAt int64 `json:"upload_expires_at"`
 	// AttemptView is "first" for the first-attempt export; empty or "best" for the best-across-attempts one.
 	AttemptView string `json:"attempt_view"`
-	// Filename is the name serverless signed into the presigned PUT's Content-Disposition.
+	// Filename is the ZIP name signed into the presigned PUT's Content-Disposition.
 	// Empty on events published before that field existed.
 	Filename string `json:"filename"`
 }
