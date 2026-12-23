@@ -31,8 +31,9 @@ import (
 //		This service doesn't require authentication. The user is identified by the answer token or by the score token.
 //
 //
-//		Saves the grade returned by a grading app into the `gradings` table and updates the attempt results in the DB.
-//		When the `score` is big enough, the service unlocks locked dependent items (if any).
+//		Saves the grade returned by a grading app into the `gradings` table and updates the graded item's result.
+//		When the `score` is big enough, the service unlocks items that depend directly on the graded item (if any)
+//		and computes access so those items are usable immediately. Ancestor recomputation is queued.
 //		A later grading report for the same answer overwrites the stored score.
 //
 //
@@ -79,7 +80,7 @@ import (
 //									description: Whether the full score was obtained on this grading
 //									type: boolean
 //								unlocked_items:
-//									description: Items unlocked by the participant as the result of this grading
+//									description: Items unlocked because they depend directly on the graded item
 //									type: array
 //									items:
 //										type: object
@@ -115,12 +116,12 @@ func (srv *Service) saveGrade(responseWriter http.ResponseWriter, httpRequest *h
 
 	logging.LogEntrySetField(httpRequest, "user_id", requestData.ScoreToken.Payload.Converted.UserID)
 
-	var validated, newGradingSaved, scoreImproved bool
+	var validated, newGradingSaved, scoreImproved, shouldSchedulePropagation bool
 	unlockedItems := make([]map[string]any, 0)
 	err = store.InTransaction(func(store *database.DataStore) error {
 		service.MustNotBeError(store.SetPropagationsModeToSync())
 		var unlockedItemIDs *golang.Set[int64]
-		validated, newGradingSaved, scoreImproved, unlockedItemIDs = saveGradingResultsIntoDB(store, &requestData)
+		validated, newGradingSaved, scoreImproved, shouldSchedulePropagation, unlockedItemIDs = saveGradingResultsIntoDB(store, &requestData)
 
 		if !newGradingSaved || unlockedItemIDs.Size() == 0 {
 			return nil
@@ -149,6 +150,10 @@ func (srv *Service) saveGrade(responseWriter http.ResponseWriter, httpRequest *h
 		return service.ErrForbidden(errors.New("the answer is not found"))
 	}
 
+	if shouldSchedulePropagation {
+		service.SchedulePropagation(store, srv.IsPropagationAsync(), []string{"results"})
+	}
+
 	// Dispatch grade_saved event after transaction commits
 	event.Dispatch(httpRequest.Context(), event.TypeGradeSaved, map[string]any{
 		"answer_id":      strconv.FormatInt(requestData.ScoreToken.Payload.Converted.UserAnswerID, 10),
@@ -169,7 +174,7 @@ func (srv *Service) saveGrade(responseWriter http.ResponseWriter, httpRequest *h
 }
 
 func saveGradingResultsIntoDB(store *database.DataStore, requestData *saveGradeRequestParsed) (
-	validated, ok, scoreImproved bool, unlockedItemIDs *golang.Set[int64],
+	validated, ok, scoreImproved, shouldSchedulePropagation bool, unlockedItemIDs *golang.Set[int64],
 ) {
 	score := requestData.ScoreToken.Payload.Converted.Score
 
@@ -178,7 +183,7 @@ func saveGradingResultsIntoDB(store *database.DataStore, requestData *saveGradeR
 	validated = gotFullScore // currently a validated task is only a task with a full score (score == 100)
 	saved, previousScore := saveNewScoreIntoGradings(store, requestData, score)
 	if !saved {
-		return validated, false, false, golang.NewSet[int64]()
+		return validated, false, false, false, golang.NewSet[int64]()
 	}
 
 	if previousScore != nil && score < *previousScore {
@@ -233,23 +238,20 @@ func saveGradingResultsIntoDB(store *database.DataStore, requestData *saveGradeR
 	// When there is no prior grading, tasks_tried is 0 and will change to 1, making the row change
 	// even if the computed score stays at 0 — going from "no grading" to "score 0" is treated as an improvement.
 	if updateResult.RowsAffected() == 0 {
-		return validated, true, false, golang.NewSet[int64]()
+		return validated, true, false, false, golang.NewSet[int64]()
 	}
 
-	resultStore := store.Results()
-	service.MustNotBeError(resultStore.MarkAsToBePropagated(
-		requestData.ScoreToken.Payload.Converted.ParticipantID, requestData.ScoreToken.Payload.Converted.AttemptID,
-		requestData.ScoreToken.Payload.Converted.LocalItemID, false))
+	unlockedItemIDs = grantDirectUnlocksAndQueueAncestors(store,
+		requestData.ScoreToken.Payload.Converted.ParticipantID,
+		requestData.ScoreToken.Payload.Converted.AttemptID,
+		requestData.ScoreToken.Payload.Converted.LocalItemID)
 
-	unlockedItemIDs, err := resultStore.PropagateAndCollectUnlockedItemsForParticipant(requestData.ScoreToken.Payload.Converted.ParticipantID)
-	service.MustNotBeError(err)
-
-	return validated, true, true, unlockedItemIDs
+	return validated, true, true, true, unlockedItemIDs
 }
 
 func recomputeResultAfterLoweredScore(
 	store *database.DataStore, requestData *saveGradeRequestParsed, validated bool,
-) (resultValidated, ok, scoreImproved bool, unlockedItemIDs *golang.Set[int64]) {
+) (resultValidated, ok, scoreImproved, shouldSchedulePropagation bool, unlockedItemIDs *golang.Set[int64]) {
 	participantID := requestData.ScoreToken.Payload.Converted.ParticipantID
 	attemptID := requestData.ScoreToken.Payload.Converted.AttemptID
 	itemID := requestData.ScoreToken.Payload.Converted.LocalItemID
@@ -297,15 +299,25 @@ func recomputeResultAfterLoweredScore(
 	scoreImproved = newComputedScore > previousComputedScore
 
 	if updateResult.RowsAffected() == 0 {
-		return validated, true, scoreImproved, golang.NewSet[int64]()
+		return validated, true, scoreImproved, false, golang.NewSet[int64]()
 	}
 
-	resultStore := store.Results()
-	service.MustNotBeError(resultStore.MarkAsToBePropagated(participantID, attemptID, itemID, false))
-	unlockedItemIDs, err := resultStore.PropagateAndCollectUnlockedItemsForParticipant(participantID)
-	service.MustNotBeError(err)
+	unlockedItemIDs = grantDirectUnlocksAndQueueAncestors(store, participantID, attemptID, itemID)
 
-	return validated, true, scoreImproved, unlockedItemIDs
+	return validated, true, scoreImproved, true, unlockedItemIDs
+}
+
+func grantDirectUnlocksAndQueueAncestors(
+	store *database.DataStore, participantID, attemptID, itemID int64,
+) *golang.Set[int64] {
+	resultStore := store.Results()
+	unlockedItemIDs, err := resultStore.UnlockDirectDependents(participantID, attemptID, itemID)
+	service.MustNotBeError(err)
+	if unlockedItemIDs.Size() > 0 {
+		service.MustNotBeError(store.PermissionsGranted().ComputeAllAccess())
+	}
+	service.MustNotBeError(resultStore.QueueAsyncResultsPropagation(participantID, attemptID, itemID))
+	return unlockedItemIDs
 }
 
 func saveNewScoreIntoGradings(

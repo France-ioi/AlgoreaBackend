@@ -11,7 +11,7 @@ Keeps group hierarchies, permission cascades, and result aggregates consistent.
 
 **Async** (default): `SchedulePermissionsPropagation` / `ScheduleResultsPropagation` — runs after commit, once per type per transaction, each in its own transaction. When `propagation.async` is true, API scheduling dispatches `propagation_requested` (needs `event.dispatcher=sqs`); otherwise it can run sync after commit. See [configuration.md](configuration.md) and [events.md](events.md).
 
-**Sync:** `SetPropagationsModeToSync()` — before commit, when callers need immediately visible results.
+**Sync:** `SetPropagationsModeToSync()` — before commit, when callers need immediately visible results. save-grade uses sync mode only to grant the graded item's direct unlocks and compute their access; ancestor recomputation is marked on the async `results_propagate` inbox and scheduled after commit.
 
 ```go
 service.SchedulePropagation(store, srv.IsPropagationAsync(), []string{"results"})

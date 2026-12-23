@@ -181,6 +181,45 @@ func (s *ResultStore) PropagateAndCollectUnlockedItemsForParticipant(participant
 	return s.Results().propagate(&participantID)
 }
 
+// UnlockDirectDependents grants unlocks whose dependency is the given result.
+// It does not recompute ancestors or follow unlocks caused by those ancestors.
+// Callers must use SetPropagationsModeToSync so unlocks stay on this connection.
+func (s *ResultStore) UnlockDirectDependents(participantID, attemptID, itemID int64) (
+	unlockedItemIDs *golang.Set[int64], err error,
+) {
+	defer recoverPanics(&err)
+	s.mustBeInTransaction()
+
+	mustNotBeError(s.Exec(`
+		INSERT INTO results_propagate_sync_conn
+			(connection_id, participant_id, attempt_id, item_id, state)
+		VALUES (CONNECTION_ID(), ?, ?, ?, 'propagating')`,
+		participantID, attemptID, itemID).Error())
+
+	_, unlockedIDs := unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(s.DataStore, &participantID)
+	return golang.NewSet(unlockedIDs...), nil
+}
+
+// QueueAsyncResultsPropagation marks the given result on the async inbox and copies leftover
+// connection-scoped result marks there, so ancestor recomputation can run after commit.
+// Call this while still in sync mode so leftover marks from computeAllAccess are visible.
+func (s *ResultStore) QueueAsyncResultsPropagation(participantID, attemptID, itemID int64) (err error) {
+	defer recoverPanics(&err)
+	s.mustBeInTransaction()
+
+	mustNotBeError(s.Exec(`
+		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state)
+		VALUES (?, ?, ?, 'to_be_propagated')`,
+		participantID, attemptID, itemID).Error())
+
+	mustNotBeError(s.Exec(`
+		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state)
+		SELECT participant_id, attempt_id, item_id, state
+		FROM results_propagate_sync_conn`).Error())
+	mustNotBeError(s.Exec("DELETE FROM results_propagate_sync WHERE connection_id = CONNECTION_ID()").Error())
+	return nil
+}
+
 // Propagate recomputes fields of results and propagates permissions for unlocked items.
 //
 // Note: The method propagates results and permissions synchronously. It does not use propagations scheduling.

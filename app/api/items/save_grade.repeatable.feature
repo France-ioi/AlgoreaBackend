@@ -282,6 +282,55 @@ Feature: Save grading result - repeatable reports
       | diff            | -10              | 40             | 20           |
       | diff            | 80               | 100            | 50           |
 
+  Scenario: A later higher report does not list an already granted direct unlock
+    Given the database has the following table "attempts":
+      | id | participant_id |
+      | 1  | 101            |
+    And the database has the following table "results":
+      | attempt_id | participant_id | item_id | score_computed | tasks_tried | score_obtained_at   | latest_activity_at  |
+      | 1          | 101            | 60      | 99             | 1           | 2017-05-29 06:38:38 | 2019-05-29 11:00:00 |
+    And the database has the following table "answers":
+      | id  | author_id | participant_id | attempt_id | item_id | created_at          |
+      | 124 | 101       | 101            | 1          | 60      | 2017-05-29 06:38:38 |
+    And the database has the following table "gradings":
+      | answer_id | score | graded_at           |
+      | 124       | 99    | 2017-05-29 06:38:38 |
+    And the database has the following table "permissions_granted":
+      | group_id | item_id | source_group_id | origin         | can_view | can_enter_from      | can_enter_until     | latest_update_at    |
+      | 101      | 50      | 101             | item_unlocking | content  | 9999-12-31 23:59:59 | 9999-12-31 23:59:59 | 2019-05-30 11:00:00 |
+    And "scoreToken" is a token signed by the task platform with the following payload:
+      """
+      {
+        "idUser": "101",
+        "idItemLocal": "60",
+        "idAttempt": "101/1",
+        "itemUrl": "http://taskplatform.mblockelet.info/task.html?taskId=403449543672183937",
+        "score": "100",
+        "idUserAnswer": "124"
+      }
+      """
+    When I send a POST request to "/items/save-grade" with the following body:
+      """
+      {
+        "score_token": "{{scoreToken}}"
+      }
+      """
+    Then the response code should be 201
+    And the response body should be, in JSON:
+      """
+      {
+        "data": {
+          "validated": true,
+          "unlocked_items": []
+        },
+        "message": "created",
+        "success": true
+      }
+      """
+    And the table "permissions_granted" should be:
+      | group_id | item_id | source_group_id | origin         | can_view |
+      | 101      | 50      | 101             | item_unlocking | content  |
+
   Scenario: Unlocks already granted stay granted after a lower score
     Given the database has the following table "attempts":
       | id | participant_id |
