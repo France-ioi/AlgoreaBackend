@@ -42,7 +42,7 @@ It is required to set
 
 and provide at least 2Gb of memory to the MySQL server.
 
-To make testing and development easier, a `docker-compose` file declares a database using the default configuration. Launch `docker-compose up` to run tests without any configuration efforts.
+To make testing and development easier, a `docker-compose` file declares a database using the default configuration. Launch `docker compose up` to run tests without any configuration efforts.
 
 ## Configuration
 
