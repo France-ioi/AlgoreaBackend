@@ -33,11 +33,12 @@ import (
 //
 //		Saves the grade returned by a grading app into the `gradings` table and updates the attempt results in the DB.
 //		When the `score` is big enough, the service unlocks locked dependent items (if any).
+//		A later grading report for the same answer overwrites the stored score.
 //
 //
 //		Restrictions:
 //
-//		* the answer should exist and should have not been graded, otherwise the "forbidden" response is returned.
+//		* the answer should exist, otherwise the "forbidden" response is returned.
 //	parameters:
 //		- in: body
 //			name: data
@@ -145,7 +146,7 @@ func (srv *Service) saveGrade(responseWriter http.ResponseWriter, httpRequest *h
 	service.MustNotBeError(err)
 
 	if !newGradingSaved {
-		return service.ErrForbidden(errors.New("the answer has been already graded or is not found"))
+		return service.ErrForbidden(errors.New("the answer is not found"))
 	}
 
 	// Dispatch grade_saved event after transaction commits
@@ -175,8 +176,13 @@ func saveGradingResultsIntoDB(store *database.DataStore, requestData *saveGradeR
 	const maxScore = 100
 	gotFullScore := score == maxScore
 	validated = gotFullScore // currently a validated task is only a task with a full score (score == 100)
-	if !saveNewScoreIntoGradings(store, requestData, score) {
+	saved, previousScore := saveNewScoreIntoGradings(store, requestData, score)
+	if !saved {
 		return validated, false, false, golang.NewSet[int64]()
+	}
+
+	if previousScore != nil && score < *previousScore {
+		return recomputeResultAfterLoweredScore(store, requestData, validated)
 	}
 
 	// Build query to update results
@@ -241,44 +247,96 @@ func saveGradingResultsIntoDB(store *database.DataStore, requestData *saveGradeR
 	return validated, true, true, unlockedItemIDs
 }
 
-func saveNewScoreIntoGradings(store *database.DataStore, requestData *saveGradeRequestParsed, score float64) bool {
+func recomputeResultAfterLoweredScore(
+	store *database.DataStore, requestData *saveGradeRequestParsed, validated bool,
+) (resultValidated, ok, scoreImproved bool, unlockedItemIDs *golang.Set[int64]) {
+	participantID := requestData.ScoreToken.Payload.Converted.ParticipantID
+	attemptID := requestData.ScoreToken.Payload.Converted.AttemptID
+	itemID := requestData.ScoreToken.Payload.Converted.LocalItemID
+
+	var previousComputedScore float64
+	service.MustNotBeError(store.Results().ByID(participantID, attemptID, itemID).
+		PluckFirst("score_computed", &previousComputedScore).Error())
+
+	updateResult := store.Exec(`
+		UPDATE results
+		JOIN (
+			SELECT
+				MAX(gradings.score) AS best_raw_score,
+				MIN(CASE WHEN gradings.score = best.best_raw_score THEN answers.created_at END) AS score_obtained_at,
+				MIN(CASE WHEN gradings.score = 100 THEN answers.created_at END) AS validated_at
+			FROM answers
+			JOIN gradings ON gradings.answer_id = answers.id
+			JOIN (
+				SELECT MAX(gradings.score) AS best_raw_score
+				FROM answers
+				JOIN gradings ON gradings.answer_id = answers.id
+				WHERE answers.participant_id = ? AND answers.attempt_id = ? AND answers.item_id = ?
+			) AS best
+			WHERE answers.participant_id = ? AND answers.attempt_id = ? AND answers.item_id = ?
+		) AS recomputed
+		SET
+			results.tasks_tried = 1,
+			results.score_computed = LEAST(GREATEST(
+				CASE results.score_edit_rule
+					WHEN 'set' THEN results.score_edit_value
+					WHEN 'diff' THEN recomputed.best_raw_score + results.score_edit_value
+					ELSE recomputed.best_raw_score
+				END, 0), 100),
+			results.score_obtained_at = recomputed.score_obtained_at,
+			results.validated_at = recomputed.validated_at
+		WHERE results.participant_id = ? AND results.attempt_id = ? AND results.item_id = ?`,
+		participantID, attemptID, itemID,
+		participantID, attemptID, itemID,
+		participantID, attemptID, itemID)
+	service.MustNotBeError(updateResult.Error())
+
+	var newComputedScore float64
+	service.MustNotBeError(store.Results().ByID(participantID, attemptID, itemID).
+		PluckFirst("score_computed", &newComputedScore).Error())
+	scoreImproved = newComputedScore > previousComputedScore
+
+	if updateResult.RowsAffected() == 0 {
+		return validated, true, scoreImproved, golang.NewSet[int64]()
+	}
+
+	resultStore := store.Results()
+	service.MustNotBeError(resultStore.MarkAsToBePropagated(participantID, attemptID, itemID, false))
+	unlockedItemIDs, err := resultStore.PropagateAndCollectUnlockedItemsForParticipant(participantID)
+	service.MustNotBeError(err)
+
+	return validated, true, scoreImproved, unlockedItemIDs
+}
+
+func saveNewScoreIntoGradings(
+	store *database.DataStore, requestData *saveGradeRequestParsed, score float64,
+) (saved bool, previousScore *float64) {
 	answerID := requestData.ScoreToken.Payload.Converted.UserAnswerID
 	gradingStore := store.Gradings()
+
+	// Serialize concurrent reports for the same answer: the last transaction to commit wins.
+	answerFound, err := store.Answers().WithExclusiveWriteLock().Where("id = ?", answerID).HasRows()
+	service.MustNotBeError(err)
+	if !answerFound {
+		return false, nil
+	}
+
+	gradingExists, err := gradingStore.Where("answer_id = ?", answerID).HasRows()
+	service.MustNotBeError(err)
+	if gradingExists {
+		var existingScore float64
+		service.MustNotBeError(gradingStore.Where("answer_id = ?", answerID).PluckFirst("score", &existingScore).Error())
+		service.MustNotBeError(gradingStore.Where("answer_id = ?", answerID).
+			UpdateColumn(map[string]any{"score": score, "graded_at": database.Now()}).Error())
+		return true, &existingScore
+	}
 
 	insertError := gradingStore.InsertMap(map[string]any{
 		"answer_id": answerID, "score": score, "graded_at": database.Now(),
 	})
-
-	// ERROR 1452 (23000): Cannot add or update a child row: a foreign key constraint fails (the answer has been removed)
-	if insertError != nil && database.IsKindOfNoReferencedRowError(insertError) {
-		return false
-	}
-
-	// ERROR 1062 (23000): Duplicate entry (already graded)
-	if insertError != nil && database.IsDuplicateEntryError(insertError) {
-		var oldScore *float64
-		service.MustNotBeError(gradingStore.
-			Where("answer_id = ?", answerID).PluckFirst("score", &oldScore).Error())
-		if oldScore != nil {
-			if *oldScore != score {
-				//nolint:errchkjson // no error: only strings and floats previously decoded from JSON
-				fieldsForLoggingMarshaled, _ := json.Marshal(map[string]any{
-					"idAttempt":    requestData.ScoreToken.Payload.AttemptID,
-					"idItem":       requestData.ScoreToken.Payload.LocalItemID,
-					"idUser":       requestData.ScoreToken.Payload.UserID,
-					"idUserAnswer": requestData.ScoreToken.Payload.UserAnswerID,
-					"newScore":     score,
-					"oldScore":     *oldScore,
-				})
-				logging.EntryFromContext(store.GetContext()).
-					Warnf("A user tries to replay a score token with a different score value (%s)", fieldsForLoggingMarshaled)
-			}
-			return false
-		}
-	}
 	service.MustNotBeError(insertError)
 
-	return true
+	return true, nil
 }
 
 type saveGradeRequestParsed struct {

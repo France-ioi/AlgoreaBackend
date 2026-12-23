@@ -284,48 +284,6 @@ Feature: Save grading result - robustness
     And the table "results_propagate_sync" should be empty
     And the table "results_propagate_internal" should be empty
 
-  Scenario: The answer has been already graded
-    Given the database table "attempts" also has the following row:
-      | id | participant_id |
-      | 1  | 101            |
-    And the database table "results" also has the following row:
-      | attempt_id | participant_id | item_id | validated_at        |
-      | 1          | 101            | 80      | 2018-05-29 06:38:38 |
-    And the database has the following table "answers":
-      | id  | author_id | participant_id | attempt_id | item_id | created_at          |
-      | 124 | 101       | 101            | 105        | 80      | 2017-05-29 06:38:38 |
-    And the database has the following table "gradings":
-      | answer_id | score | graded_at           |
-      | 124       | 0     | 2017-05-29 06:38:38 |
-    And "scoreToken" is a token signed by the task platform with the following payload:
-      """
-      {
-        "idUser": "101",
-        "idItemLocal": "80",
-        "idAttempt": "101/1",
-        "itemUrl": "http://taskplatform.mblockelet.info/task.html?taskId=403449543672183937",
-        "score": "100",
-        "idUserAnswer": "124"
-      }
-      """
-    When I send a POST request to "/items/save-grade" with the following body:
-      """
-      {
-        "score_token": "{{scoreToken}}"
-      }
-      """
-    Then the response code should be 403
-    And the response error message should contain "The answer has been already graded or is not found"
-    And logs should contain:
-    """
-    {{ quote(`A user tries to replay a score token with a different score value ({"idAttempt":"101/1","idItem":"80","idUser":"101","idUserAnswer":"124","newScore":100,"oldScore":0})`) }}
-    """
-    And the table "results" should remain unchanged
-    And the table "gradings" should remain unchanged
-    And the table "results_propagate" should be empty
-    And the table "results_propagate_sync" should be empty
-    And the table "results_propagate_internal" should be empty
-
   Scenario: The answer is not found
     Given "scoreToken" is a token signed by the task platform with the following payload:
       """
@@ -345,7 +303,7 @@ Feature: Save grading result - robustness
       }
       """
     Then the response code should be 403
-    And the response error message should contain "The answer has been already graded or is not found"
+    And the response error message should contain "The answer is not found"
     And the table "results" should remain unchanged
     And the table "gradings" should remain unchanged
     And the table "results_propagate" should be empty
