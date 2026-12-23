@@ -93,7 +93,8 @@ func runPropagationCommand(propagationMaxDuration *time.Duration) func(cmd *cobr
 		stopSIGTERM := startPropagationSIGTERMHandler(application)
 		defer stopSIGTERM()
 
-		err = database.NewDataStore(application.Database).
+		storeCtx := application.ContextWithEventDispatcher(application.Database.GetContext())
+		err = database.NewDataStoreWithContext(storeCtx, application.Database).
 			WithNamedLock(propagationCommandLockName, lockTimeout, func(s *database.DataStore) error {
 				return s.InTransaction(func(store *database.DataStore) error {
 					store.SchedulePermissionsPropagation()

@@ -57,6 +57,9 @@ import (
 //					score:
 //						description: A score returned by the grader (required for platforms not supporting tokens, ignored otherwise)
 //						type: number
+//					displays_unlocks:
+//						description: When true, the caller already shows this report's direct unlocks; absent means false
+//						type: boolean
 //	responses:
 //		"201":
 //			description: "Created. Success response."
@@ -118,9 +121,9 @@ func (srv *Service) saveGrade(responseWriter http.ResponseWriter, httpRequest *h
 
 	var validated, newGradingSaved, scoreImproved, shouldSchedulePropagation bool
 	unlockedItems := make([]map[string]any, 0)
+	var unlockedItemIDs *golang.Set[int64]
 	err = store.InTransaction(func(store *database.DataStore) error {
 		service.MustNotBeError(store.SetPropagationsModeToSync())
-		var unlockedItemIDs *golang.Set[int64]
 		validated, newGradingSaved, scoreImproved, shouldSchedulePropagation, unlockedItemIDs = saveGradingResultsIntoDB(store, &requestData)
 
 		if !newGradingSaved || unlockedItemIDs.Size() == 0 {
@@ -165,6 +168,10 @@ func (srv *Service) saveGrade(responseWriter http.ResponseWriter, httpRequest *h
 		"score":          requestData.ScoreToken.Payload.Converted.Score,
 		"score_improved": scoreImproved,
 	})
+
+	if unlockedItemIDs.Size() > 0 {
+		dispatchDirectItemsUnlocked(httpRequest, store, &requestData, unlockedItemIDs)
+	}
 
 	service.MustNotBeError(render.Render(responseWriter, httpRequest, service.CreationSuccess(map[string]any{
 		"validated":      validated,
@@ -351,18 +358,43 @@ func saveNewScoreIntoGradings(
 	return true, nil
 }
 
+func dispatchDirectItemsUnlocked(
+	httpRequest *http.Request,
+	store *database.DataStore,
+	requestData *saveGradeRequestParsed,
+	unlockedItemIDs *golang.Set[int64],
+) {
+	converted := requestData.ScoreToken.Payload.Converted
+	payload := map[string]any{
+		"participant_id":        strconv.FormatInt(converted.ParticipantID, 10),
+		"unlock_source_item_id": strconv.FormatInt(converted.LocalItemID, 10),
+		"unlocked_item_ids":     database.Int64IDsAsDecimalStrings(unlockedItemIDs.Values()),
+		"direct":                true,
+		"submitter_id":          strconv.FormatInt(converted.UserID, 10),
+		"displays_unlocks":      requestData.DisplaysUnlocks,
+		"answer_id":             strconv.FormatInt(converted.UserAnswerID, 10),
+		"attempt_id":            strconv.FormatInt(converted.AttemptID, 10),
+	}
+	if memberIDs := database.TeamMemberIDsForUnlockEvent(store, converted.ParticipantID); memberIDs != nil {
+		payload["member_ids"] = memberIDs
+	}
+	event.Dispatch(httpRequest.Context(), event.TypeItemsUnlocked, payload)
+}
+
 type saveGradeRequestParsed struct {
-	ScoreToken  *token.Token[payloads.ScoreToken]
-	AnswerToken *token.Token[payloads.AnswerToken]
+	ScoreToken      *token.Token[payloads.ScoreToken]
+	AnswerToken     *token.Token[payloads.AnswerToken]
+	DisplaysUnlocks bool
 
 	store     *database.DataStore
 	publicKey *rsa.PublicKey
 }
 
 type saveGradeRequest struct {
-	ScoreToken  *formdata.Anything `json:"score_token"`
-	Score       *float64           `json:"score"`
-	AnswerToken *formdata.Anything `json:"answer_token"`
+	ScoreToken      *formdata.Anything `json:"score_token"`
+	Score           *float64           `json:"score"`
+	AnswerToken     *formdata.Anything `json:"answer_token"`
+	DisplaysUnlocks bool               `json:"displays_unlocks"`
 
 	store *database.DataStore
 }
@@ -374,6 +406,7 @@ func (requestData *saveGradeRequestParsed) UnmarshalJSON(raw []byte) error {
 	if err := json.Unmarshal(raw, &wrapper); err != nil {
 		return err
 	}
+	requestData.DisplaysUnlocks = wrapper.DisplaysUnlocks
 
 	return requestData.unmarshalScoreToken(&wrapper)
 }

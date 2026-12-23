@@ -622,16 +622,19 @@ func recomputeResultsMarkedAsToBeRecomputedAndMarkThemAsToBePropagated(store *Da
 func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataStore, collectUnlockedItemsForParticipant *int64) (
 	unlockedItemsCount int64, participantItemsUnlocked []int64,
 ) {
+	var newlyUnlocked []unlockedItemRow
 	mustNotBeError(store.EnsureTransaction(func(store *DataStore) error {
 		initTransactionTime := time.Now()
 		before := beginPropagationChunkCounters(store)
 
 		participantItemsUnlocked = nil
+		newlyUnlocked = nil
 		resultsPropagateTableName := store.Results().resultsPropagateTableName()
 
 		mustNotBeError(store.db.Exec(`
 			CREATE TEMPORARY TABLE items_to_unlock (
 				participant_id BIGINT(20) NOT NULL,
+				source_item_id BIGINT(20) NOT NULL,
 				item_id BIGINT(20) NOT NULL,
 				can_view ENUM('none', 'content') NOT NULL,
 				can_enter_from DATETIME NOT NULL,
@@ -643,7 +646,7 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 		canViewContentIndex := store.PermissionsGranted().ViewIndexByName("content")
 		result := store.db.Exec(`
 				INSERT INTO items_to_unlock
-				SELECT results.participant_id, items.id AS item_id,
+				SELECT results.participant_id, results.item_id AS source_item_id, items.id AS item_id,
 					IF(items.requires_explicit_entry, 'none', 'content') AS can_view,
 					IF(items.requires_explicit_entry, NOW(), '9999-12-31 23:59:59') AS can_enter_from,
 					NOW() AS latest_update_at
@@ -668,6 +671,10 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 		mustNotBeError(result.Error)
 
 		if result.RowsAffected > 0 {
+			mustNotBeError(store.Table("items_to_unlock").
+				Select("participant_id, source_item_id, item_id").
+				Order("participant_id, source_item_id, item_id").
+				Scan(&newlyUnlocked).Error())
 			if collectUnlockedItemsForParticipant != nil {
 				mustNotBeError(store.Table("items_to_unlock").
 					Select("DISTINCT item_id").
@@ -707,6 +714,12 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 
 		return nil
 	}))
+
+	// Direct unlocks from save-grade stay inside the request transaction; that handler
+	// dispatches after its own commit. Background chunks commit here.
+	if len(newlyUnlocked) > 0 && !store.IsInTransaction() {
+		dispatchPropagatedItemsUnlocked(store, newlyUnlocked)
+	}
 
 	return unlockedItemsCount, participantItemsUnlocked
 }
