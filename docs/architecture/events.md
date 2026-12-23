@@ -27,7 +27,7 @@ type Event struct {
 |------|------|
 | `submission_created` | Answer submitted |
 | `grade_saved` | Grade saved; payload `score_improved` if computed score rose |
-| `items_unlocked` | Unlock permissions newly granted. Payload ids are strings: `participant_id`, `unlock_source_item_id`, `unlocked_item_ids`, `direct`. Direct unlocks also carry `submitter_id`, `displays_unlocks`, `answer_id`, `attempt_id`. Propagated unlocks set `direct` false and `submitter_id` null. A team participant includes current `member_ids`; a user participant omits that field. Dispatched from save-grade after commit and from background propagation after each unlock chunk commits |
+| `items_unlocked` | Unlock permissions newly granted. Payload ids are strings: `participant_id`, `unlock_source_item_id`, `unlocked_item_ids`, `direct`. Direct unlocks also carry `submitter_id`, `displays_unlocks`, `answer_id`, `attempt_id`. Propagated unlocks set `direct` false and `submitter_id` null. A team participant includes current `member_ids`; a user participant omits that field. Dispatched from save-grade after commit and from background propagation after each unlock chunk commits. CLI commands that run propagation (`propagation`, `db-recompute`, `recompute-results`) attach `Application.ContextWithEventDispatcher` so those events can leave the process |
 | `thread_status_changed` | Help thread status changed |
 | `user_authenticated` | Login-module auth (code login) |
 | `propagation_requested` | Async perm/results work; payload `types` is observational — worker always runs both |
