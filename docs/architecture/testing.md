@@ -37,16 +37,16 @@ Godog: features next to handlers; steps in `testhelpers/steps_*.go`; lifecycle s
 
 ## Test DB
 
-Port **3307** (`db_test`). Config: `conf/config.test.yaml` (must not point at 3306). Init once / after schema change:
+`db-restore` needs a `mysql` client on `PATH`. Port **3307** (`db_test`). If `conf/config.test.yaml` is missing, copy `conf/config.test.sample.yaml` to gitignored `conf/config.test.yaml`. `database.addr` in that file must not point at 3306. Init once / after schema change:
 
 ```bash
-docker-compose up -d db db_test
+docker compose up -d db_test
 ALGOREA_ENV=test ./bin/AlgoreaBackend db-restore
 ALGOREA_ENV=test ./bin/AlgoreaBackend db-migrate
 ALGOREA_ENV=test ./bin/AlgoreaBackend install
 ```
 
-DB connection errors → `docker-compose ps`. Known flake: a timeout test in `app/database` may hang; not a real regression.
+DB connection errors → `docker compose ps`. Known flake: a timeout test in `app/database` may hang; not a real regression.
 
 ## Coverage (required after code changes)
 
