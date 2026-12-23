@@ -18,9 +18,9 @@ token:
 database:
   user: algorea
   passwd: a_db_password
-  addr: localhost:3307 # TEST CONFIG WARNING: Running the tests erases the database, DO NOT USE A LIVE DATABASE
+  addr: 127.0.0.1:3307 # TEST CONFIG WARNING: Running the tests erases the database, DO NOT USE A LIVE DATABASE
   net: tcp
-  #dbname: algorea_db
+  dbname: algorea_db
   allownativepasswords: true
   # Re-applied after every pool checkout (COM_RESET_CONNECTION). Do not put these in DSN params.
   # Values are written raw into SET: numbers unquoted; string vars include quotes in the value.
