@@ -83,7 +83,8 @@ import (
 //									description: Whether the full score was obtained on this grading
 //									type: boolean
 //								unlocked_items:
-//									description: Items unlocked by the participant as the result of this grading; note that unlocks from ancestors will not be reported as they are asynchronous
+//									description: Items unlocked by the participant as the result of this grading; note that unlocks from ancestors
+//									             will not be reported as they are asynchronous
 //									type: array
 //									items:
 //										type: object
