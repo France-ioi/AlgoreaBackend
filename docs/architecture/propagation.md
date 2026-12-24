@@ -11,7 +11,7 @@ Keeps group hierarchies, permission cascades, and result aggregates consistent.
 
 **Async** (default): `SchedulePermissionsPropagation` / `ScheduleResultsPropagation` — runs after commit, once per type per transaction, each in its own transaction. When `propagation.async` is true, API scheduling dispatches `propagation_requested` (needs `event.dispatcher=sqs`); otherwise it can run sync after commit. See [configuration.md](configuration.md) and [events.md](events.md).
 
-**Sync:** `SetPropagationsModeToSync()` — before commit, when callers need immediately visible results.
+**Sync:** `SetPropagationsModeToSync()` — before commit, when callers need immediately visible results. save-grade uses sync mode only to grant the graded item's direct unlocks and compute their access; ancestor recomputation is marked on the async `results_propagate` inbox and scheduled after commit.
 
 ```go
 service.SchedulePropagation(store, srv.IsPropagationAsync(), []string{"results"})
@@ -26,7 +26,7 @@ service.SchedulePropagation(store, srv.IsPropagationAsync(), []string{"results"}
 
 **Soft budget:** `propagation --max-duration` stops between committed chunks (permissions + results, including `results_recompute_for_items`). Leftover rows stay queued. A bare `propagation` run drains itself (always schedules both). Quiet systems with no later trigger can leave work stale — trade-off vs Lambda mid-transaction kills.
 
-**Post-unlock:** after unlocks, `computeAllAccess()` may run with `postUnlockPermissionsBudget` (30s), inside the CLI shutdown margin (90s). Residual permissions stay in `permissions_propagate`.
+**Post-unlock:** after unlocks, `computeAllAccess()` may run with `postUnlockPermissionsBudget` (30s), inside the CLI shutdown margin (90s). Residual permissions stay in `permissions_propagate`. Newly granted unlocks dispatch `items_unlocked` after commit: after the unlock chunk when propagation runs on its own, or after the outer request transaction when a caller such as create-item propagates inside that transaction. A rolled-back transaction emits nothing. Dispatcher attachment for CLI runs is listed in [cli.md](cli.md); the event contract is in [events.md](events.md).
 
 **Recomputed fields:** `latest_activity_at`, `tasks_tried`, `tasks_with_help`, `validated_at`, `score_computed`.
 

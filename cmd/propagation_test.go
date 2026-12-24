@@ -18,6 +18,7 @@ import (
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app"
 	"github.com/France-ioi/AlgoreaBackend/v2/app/database"
+	"github.com/France-ioi/AlgoreaBackend/v2/app/event"
 	"github.com/France-ioi/AlgoreaBackend/v2/app/logging"
 	"github.com/France-ioi/AlgoreaBackend/v2/testhelpers/monkey"
 	"github.com/France-ioi/AlgoreaBackend/v2/testhelpers/testoutput"
@@ -52,6 +53,43 @@ func TestEnablePropagationCommandDebugLogging(t *testing.T) {
 		logsBuilder.WriteString(entry.Message)
 	}
 	assert.Contains(t, logsBuilder.String(), "logging level raised to debug")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunPropagationCommand_AttachesEventDispatcher(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	logger, _ := logging.NewMockLogger()
+	ctx := logging.ContextWithLogger(context.Background(), logger)
+	db, mock := database.NewDBMock(ctx)
+	defer func() { _ = db.Close() }()
+
+	mockDispatcher := event.NewMockDispatcher()
+	application := &app.Application{Database: db, EventDispatcher: mockDispatcher, EventInstance: "test"}
+	monkey.Patch(app.New, func(...*logging.Logger) (*app.Application, error) {
+		return application, nil
+	})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "WithNamedLock",
+		func(s *database.DataStore, _ string, _ time.Duration, fn func(*database.DataStore) error) error {
+			return fn(s)
+		})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "InTransaction",
+		func(s *database.DataStore, fn func(*database.DataStore) error, _ ...*sql.TxOptions) error {
+			return fn(s)
+		})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "SchedulePermissionsPropagation",
+		func(*database.DataStore) {})
+	var dispatcherOnStore event.Dispatcher
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "ScheduleResultsPropagation",
+		func(s *database.DataStore) {
+			dispatcherOnStore = event.DispatcherFromContext(s.GetContext())
+		})
+	defer monkey.UnpatchAll()
+
+	maxDuration := time.Duration(0)
+	cmd := &cobra.Command{}
+	require.NoError(t, runPropagationCommand(&maxDuration)(cmd, []string{"test"}))
+	assert.Equal(t, mockDispatcher, dispatcherOnStore)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 

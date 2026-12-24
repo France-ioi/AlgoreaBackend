@@ -106,6 +106,50 @@ Feature: Save grading result
       {"answer_id": "123", "participant_id": "101", "attempt_id": "0", "item_id": "50", "validated": true, "caller_id": "101", "score": 100, "score_improved": true}
       """
 
+  Scenario: Ancestor scores stay unchanged until background propagation runs
+    Given the application config is:
+      """
+      propagation:
+        async: true # leave ancestor work queued so the request's leftover state is visible
+      """
+    And the database has the following table "attempts":
+      | id | participant_id |
+      | 0  | 101            |
+    And the database has the following table "results":
+      | attempt_id | participant_id | item_id | latest_activity_at  |
+      | 0          | 101            | 10      | 2019-05-30 11:00:00 |
+      | 0          | 101            | 50      | 2019-05-30 11:00:00 |
+    And the database has the following table "answers":
+      | id  | author_id | participant_id | attempt_id | item_id | created_at          |
+      | 123 | 101       | 101            | 0          | 50      | 2017-05-29 06:38:38 |
+    And "scoreToken" is a token signed by the task platform with the following payload:
+      """
+      {
+        "idUser": "101",
+        "idItemLocal": "50",
+        "idAttempt": "101/0",
+        "itemUrl": "http://taskplatform.mblockelet.info/task.html?taskId=403449543672183936",
+        "score": "100",
+        "idUserAnswer": "123"
+      }
+      """
+    When I send a POST request to "/items/save-grade" with the following body:
+      """
+      {
+        "score_token": "{{scoreToken}}"
+      }
+      """
+    Then the response code should be 201
+    And the table "results" should be:
+      | attempt_id | participant_id | item_id | score_computed | tasks_tried | validated | latest_activity_at  | score_obtained_at   | validated_at        |
+      | 0          | 101            | 10      | 0              | 0           | 0         | 2019-05-30 11:00:00 | null                | null                |
+      | 0          | 101            | 50      | 100            | 1           | 1         | 2019-05-30 11:00:00 | 2017-05-29 06:38:38 | 2017-05-29 06:38:38 |
+    And the table "results_propagate" should be:
+      | participant_id | attempt_id | item_id | state            |
+      | 101            | 0          | 50      | to_be_propagated |
+    And the table "results_propagate_sync" should be empty
+    And the table "results_propagate_internal" should be empty
+
   Scenario: User is able to save the grading result for a team (participant_id is the first integer in idAttempt in the score token)
     Given the database has the following table "attempts":
       | id | participant_id |
@@ -505,8 +549,13 @@ Feature: Save grading result
       | attempt_id | participant_id | item_id | score_computed | tasks_tried | validated |
       | 1          | 201            | 70      | 100            | 1           | 1         |
 
-  Scenario: Unlocks multiple items recursively
-    Given the database has the following table "attempts":
+  Scenario: Returns only direct unlocks, leaving propagated unlocks queued
+    Given the application config is:
+      """
+      propagation:
+        async: true # leave ancestor work queued so the request's leftover state is visible
+      """
+    And the database has the following table "attempts":
       | id | participant_id |
       | 0  | 101            |
       | 1  | 101            |
@@ -574,12 +623,6 @@ Feature: Save grading result
               "language_tag": "fr",
               "title": "Chapitre B",
               "type": "Chapter"
-            },
-            {
-              "item_id": "100",
-              "language_tag": "de",
-              "title": "Kapitel C",
-              "type": "Chapter"
             }
           ]
         },
@@ -594,11 +637,25 @@ Feature: Save grading result
       | participant_id | attempt_id | item_id | score_computed | tasks_tried | validated | latest_activity_at  | latest_submission_at | score_obtained_at   | validated_at |
       | 101            | 0          | 50      | 0              | 0           | 0         | 2019-05-30 11:00:00 | null                 | 2017-04-29 06:38:38 | null         |
       | 101            | 1          | 60      | 99             | 1           | 0         | 2019-05-29 11:00:00 | null                 | 2017-05-29 06:38:38 | null         |
-      | 101            | 1          | 80      | 20             | 0           | 0         | 2019-05-29 11:00:00 | null                 | 2017-05-29 06:38:38 | null         |
+      | 101            | 1          | 80      | 0              | 0           | 0         | 2019-05-29 11:00:00 | null                 | 2017-05-29 06:38:38 | null         |
       | 101            | 1          | 90      | 20             | 0           | 0         | 2019-05-29 11:00:00 | null                 | 2017-05-29 06:38:38 | null         |
-    And the table "results_propagate" should be empty
+    And the table "permissions_granted" should be:
+      | group_id | item_id | source_group_id | origin         | can_view |
+      | 101      | 50      | 101             | item_unlocking | content  |
+      | 101      | 80      | 101             | item_unlocking | content  |
+    And the table "permissions_generated" at item_id "80" should be:
+      | group_id | item_id | can_view_generated |
+      | 101      | 80      | content            |
+    And the table "permissions_granted" should not contain item_id "100"
+    And the table "results_propagate" at item_id "60" should be:
+      | participant_id | attempt_id | item_id | state            |
+      | 101            | 1          | 60      | to_be_propagated |
     And the table "results_propagate_sync" should be empty
     And the table "results_propagate_internal" should be empty
+    And an event "propagation_requested" should have been dispatched with:
+      """
+      {"types": ["results"]}
+      """
 
   Scenario: Skips the results propagation when the result has not been changed
     Given the database has the following table "attempts":

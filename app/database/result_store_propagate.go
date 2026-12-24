@@ -181,6 +181,46 @@ func (s *ResultStore) PropagateAndCollectUnlockedItemsForParticipant(participant
 	return s.Results().propagate(&participantID)
 }
 
+// UnlockDirectDependents grants unlocks whose dependency is the given result.
+// It does not recompute ancestors or follow unlocks caused by those ancestors.
+// Callers must use SetPropagationsModeToSync so unlocks stay on this connection.
+func (s *ResultStore) UnlockDirectDependents(participantID, attemptID, itemID int64) (
+	unlockedItemIDs *golang.Set[int64], err error,
+) {
+	defer recoverPanics(&err)
+	s.mustBeInTransaction()
+
+	mustNotBeError(s.Exec(`
+		INSERT INTO results_propagate_sync_conn
+			(connection_id, participant_id, attempt_id, item_id, state)
+		VALUES (CONNECTION_ID(), ?, ?, ?, 'propagating')`,
+		participantID, attemptID, itemID).Error())
+
+	// save-grade dispatches the direct items_unlocked event after its own commit.
+	_, unlockedIDs := unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(s.DataStore, &participantID, false)
+	return golang.NewSet(unlockedIDs...), nil
+}
+
+// QueueAsyncResultsPropagation marks the given result on the async inbox and copies leftover
+// connection-scoped result marks there, so ancestor recomputation can run after commit.
+// Call this while still in sync mode so leftover marks from computeAllAccess are visible.
+func (s *ResultStore) QueueAsyncResultsPropagation(participantID, attemptID, itemID int64) (err error) {
+	defer recoverPanics(&err)
+	s.mustBeInTransaction()
+
+	mustNotBeError(s.Exec(`
+		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state)
+		VALUES (?, ?, ?, 'to_be_propagated')`,
+		participantID, attemptID, itemID).Error())
+
+	mustNotBeError(s.Exec(`
+		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state)
+		SELECT participant_id, attempt_id, item_id, state
+		FROM results_propagate_sync_conn`).Error())
+	mustNotBeError(s.Exec("DELETE FROM results_propagate_sync WHERE connection_id = CONNECTION_ID()").Error())
+	return nil
+}
+
 // Propagate recomputes fields of results and propagates permissions for unlocked items.
 //
 // Note: The method propagates results and permissions synchronously. It does not use propagations scheduling.
@@ -245,7 +285,7 @@ func (s *ResultStore) propagate(collectUnlockedItemsForParticipant *int64) (
 		CallBeforePropagationStepHook(PropagationStepResultsInsideNamedLockItemUnlocking)
 
 		itemsUnlockedCountAtStep, participantItemsUnlockedAtStep := unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
-			s.DataStore, collectUnlockedItemsForParticipant)
+			s.DataStore, collectUnlockedItemsForParticipant, true)
 		itemsUnlockedCount += itemsUnlockedCountAtStep
 		participantItemsUnlocked.Add(participantItemsUnlockedAtStep...)
 
@@ -580,19 +620,24 @@ func recomputeResultsMarkedAsToBeRecomputedAndMarkThemAsToBePropagated(store *Da
 	}
 }
 
-func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataStore, collectUnlockedItemsForParticipant *int64) (
+func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
+	store *DataStore, collectUnlockedItemsForParticipant *int64, recordPropagatedUnlockEvents bool,
+) (
 	unlockedItemsCount int64, participantItemsUnlocked []int64,
 ) {
+	var newlyUnlocked []unlockedItemRow
 	mustNotBeError(store.EnsureTransaction(func(store *DataStore) error {
 		initTransactionTime := time.Now()
 		before := beginPropagationChunkCounters(store)
 
 		participantItemsUnlocked = nil
+		newlyUnlocked = nil
 		resultsPropagateTableName := store.Results().resultsPropagateTableName()
 
 		mustNotBeError(store.db.Exec(`
 			CREATE TEMPORARY TABLE items_to_unlock (
 				participant_id BIGINT(20) NOT NULL,
+				source_item_id BIGINT(20) NOT NULL,
 				item_id BIGINT(20) NOT NULL,
 				can_view ENUM('none', 'content') NOT NULL,
 				can_enter_from DATETIME NOT NULL,
@@ -604,7 +649,7 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 		canViewContentIndex := store.PermissionsGranted().ViewIndexByName("content")
 		result := store.db.Exec(`
 				INSERT INTO items_to_unlock
-				SELECT results.participant_id, items.id AS item_id,
+				SELECT results.participant_id, results.item_id AS source_item_id, items.id AS item_id,
 					IF(items.requires_explicit_entry, 'none', 'content') AS can_view,
 					IF(items.requires_explicit_entry, NOW(), '9999-12-31 23:59:59') AS can_enter_from,
 					NOW() AS latest_update_at
@@ -629,6 +674,10 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 		mustNotBeError(result.Error)
 
 		if result.RowsAffected > 0 {
+			mustNotBeError(store.Table("items_to_unlock").
+				Select("participant_id, source_item_id, item_id").
+				Order("participant_id, source_item_id, item_id").
+				Scan(&newlyUnlocked).Error())
 			if collectUnlockedItemsForParticipant != nil {
 				mustNotBeError(store.Table("items_to_unlock").
 					Select("DISTINCT item_id").
@@ -665,6 +714,10 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 		logPropagationStepDurationf(store, duration, before,
 			"Duration of final step of results propagation: %d rows affected",
 			result.RowsAffected)
+
+		if recordPropagatedUnlockEvents {
+			rememberPropagatedUnlocks(store, newlyUnlocked)
+		}
 
 		return nil
 	}))
