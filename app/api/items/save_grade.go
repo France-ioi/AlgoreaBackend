@@ -58,7 +58,7 @@ import (
 //						description: A score returned by the grader (required for platforms not supporting tokens, ignored otherwise)
 //						type: number
 //					displays_unlocks:
-//						description: When true, the caller already shows this report's direct unlocks; absent means false
+//						description: Whether the caller shows reported unlocks, so no notifications should be dispatched for them (false if omitted)
 //						type: boolean
 //	responses:
 //		"201":
@@ -83,7 +83,7 @@ import (
 //									description: Whether the full score was obtained on this grading
 //									type: boolean
 //								unlocked_items:
-//									description: Items unlocked because they depend directly on the graded item
+//									description: Items unlocked by the participant as the result of this grading; note that unlocks from ancestors will not be reported as they are asynchronous
 //									type: array
 //									items:
 //										type: object
