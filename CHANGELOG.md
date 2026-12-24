@@ -1,6 +1,15 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## [v2.74.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.73.0...v2.74.0) - 2026-12-24
+
+- remove `GET /items/{item_id}/answers`
+- `POST /items/save-grade` accepts a later grading report for the same answer; the last report sets the score, and a lower score recomputes the item result without revoking already granted unlocks
+- `POST /items/save-grade` grants and returns only items unlocked directly by the graded task; ancestor results and the unlocks they cause are computed asynchronously
+- add optional `displays_unlocks` on `POST /items/save-grade` (false if omitted)
+- new event dispatched: `items_unlocked`, when unlock permissions are newly granted
+- event schema version 1.6 adds `items_unlocked`
+
 ## [v2.73.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.72.0...v2.73.0) - 2026-12-17
 
 - the async group results export uses an optional `filename` from `group_results_export_requested` as the ZIP name
