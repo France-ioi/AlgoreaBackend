@@ -270,13 +270,14 @@ type propagationsBitField struct {
 type dbContextKey string
 
 const (
-	awaitingPropagationsContextKey    = dbContextKey("awaitingPropagations")
-	prohibitedPropagationsContextKey  = dbContextKey("prohibitedPropagations")
-	retryEachTransactionContextKey    = dbContextKey("retryEachTransaction")
-	propagationsAreSyncContextKey     = dbContextKey("propagationsAreSync")
-	logErrorAsInfoFuncContextKey      = dbContextKey("logErrorAsInfoFunc")
-	propagationSoftDeadlineContextKey = dbContextKey("propagationSoftDeadline")
-	maxSelectExecutionTimeContextKey  = dbContextKey("maxSelectExecutionTime")
+	awaitingPropagationsContextKey     = dbContextKey("awaitingPropagations")
+	prohibitedPropagationsContextKey   = dbContextKey("prohibitedPropagations")
+	retryEachTransactionContextKey     = dbContextKey("retryEachTransaction")
+	propagationsAreSyncContextKey      = dbContextKey("propagationsAreSync")
+	logErrorAsInfoFuncContextKey       = dbContextKey("logErrorAsInfoFunc")
+	propagationSoftDeadlineContextKey  = dbContextKey("propagationSoftDeadline")
+	maxSelectExecutionTimeContextKey   = dbContextKey("maxSelectExecutionTime")
+	pendingPropagatedUnlocksContextKey = dbContextKey("pendingPropagatedUnlocks")
 )
 
 //nolint:gochecknoglobals // for testing purposes only
@@ -297,11 +298,17 @@ func init() { //nolint:gochecknoinits // this is an initialization function to s
 // For testing purposes, it is possible to force this method to retry the transaction once
 // by providing a context created with ContextWithTransactionRetrying.
 func (s *DataStore) InTransaction(txFunc func(*DataStore) error, txOptions ...*sql.TxOptions) error {
-	s.DB = cloneDBWithNewContext(context.WithValue(s.ctx(), awaitingPropagationsContextKey, &propagationsBitField{}), s.DB)
+	pendingUnlocks := &pendingPropagatedUnlocks{}
+	txnCtx := context.WithValue(s.ctx(), awaitingPropagationsContextKey, &propagationsBitField{})
+	txnCtx = context.WithValue(txnCtx, pendingPropagatedUnlocksContextKey, pendingUnlocks)
+	s.DB = cloneDBWithNewContext(txnCtx, s.DB)
 	var retried bool
 
 	err := s.inTransaction(func(db *DB) error {
 		shouldForceTransactionRetry := s.DB.ctx().Value(retryEachTransactionContextKey) != nil && !retried
+
+		// Drop unlocks remembered by a previous attempt: that attempt rolled back.
+		pendingUnlocks.rows = nil
 
 		dataStore := NewDataStoreWithTable(db, s.tableName)
 		if shouldForceTransactionRetry {
@@ -323,6 +330,8 @@ func (s *DataStore) InTransaction(txFunc func(*DataStore) error, txOptions ...*s
 	if err != nil {
 		return err
 	}
+
+	s.dispatchPendingPropagatedUnlocks(pendingUnlocks)
 
 	//nolint:forcetypeassert // panic if it is not *propagationsBitField
 	propagationsToRun := s.ctx().Value(awaitingPropagationsContextKey).(*propagationsBitField)

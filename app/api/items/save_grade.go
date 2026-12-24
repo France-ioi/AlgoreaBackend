@@ -365,19 +365,17 @@ func dispatchDirectItemsUnlocked(
 	unlockedItemIDs *golang.Set[int64],
 ) {
 	converted := requestData.ScoreToken.Payload.Converted
-	payload := map[string]any{
-		"participant_id":        strconv.FormatInt(converted.ParticipantID, 10),
-		"unlock_source_item_id": strconv.FormatInt(converted.LocalItemID, 10),
-		"unlocked_item_ids":     database.Int64IDsAsDecimalStrings(unlockedItemIDs.Values()),
-		"direct":                true,
-		"submitter_id":          strconv.FormatInt(converted.UserID, 10),
-		"displays_unlocks":      requestData.DisplaysUnlocks,
-		"answer_id":             strconv.FormatInt(converted.UserAnswerID, 10),
-		"attempt_id":            strconv.FormatInt(converted.AttemptID, 10),
-	}
-	if memberIDs := database.TeamMemberIDsForUnlockEvent(store, converted.ParticipantID); memberIDs != nil {
-		payload["member_ids"] = memberIDs
-	}
+	payload := database.ItemsUnlockedEventPayload(
+		store,
+		converted.ParticipantID,
+		converted.LocalItemID,
+		unlockedItemIDs.Values(),
+		true,
+		strconv.FormatInt(converted.UserID, 10),
+	)
+	payload["displays_unlocks"] = requestData.DisplaysUnlocks
+	payload["answer_id"] = strconv.FormatInt(converted.UserAnswerID, 10)
+	payload["attempt_id"] = strconv.FormatInt(converted.AttemptID, 10)
 	event.Dispatch(httpRequest.Context(), event.TypeItemsUnlocked, payload)
 }
 

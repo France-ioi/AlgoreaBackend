@@ -27,7 +27,7 @@ type Event struct {
 |------|------|
 | `submission_created` | Answer submitted |
 | `grade_saved` | Grade saved; payload `score_improved` if computed score rose |
-| `items_unlocked` | Unlock permissions newly granted. Payload ids are strings: `participant_id`, `unlock_source_item_id`, `unlocked_item_ids`, `direct`. Direct unlocks also carry `submitter_id`, `displays_unlocks`, `answer_id`, `attempt_id`. Propagated unlocks set `direct` false and `submitter_id` null. A team participant includes current `member_ids`; a user participant omits that field. Dispatched from save-grade after commit and from background propagation after each unlock chunk commits. CLI commands that run propagation (`propagation`, `db-recompute`, `recompute-results`) attach `Application.ContextWithEventDispatcher` so those events can leave the process |
+| `items_unlocked` | Unlock permissions newly granted. Payload ids are strings: `participant_id`, `unlock_source_item_id`, `unlocked_item_ids`, `direct`. Direct unlocks also carry `submitter_id`, `displays_unlocks`, `answer_id`, `attempt_id`. Propagated unlocks set `direct` false and `submitter_id` null. A team participant includes current `member_ids`; a user participant omits that field. Dispatched from save-grade after commit, from background propagation after each unlock chunk commits, and from request-path propagation after the outer transaction commits. A rolled-back transaction emits nothing. Which processes attach the dispatcher: [cli.md](cli.md) |
 | `thread_status_changed` | Help thread status changed |
 | `user_authenticated` | Login-module auth (code login) |
 | `propagation_requested` | Async perm/results work; payload `types` is observational — worker always runs both |
@@ -57,7 +57,7 @@ event.Dispatch(httpRequest.Context(), event.TypeSubmissionCreated, map[string]in
 })
 ```
 
-**Design:** dispatch after commit (Lambda-safe); errors logged, request still succeeds; `request_id` copied from context (`middleware.GetReqID`), never invented — HTTP from chi RequestID; `handle-event` propagates inbound envelope `request_id` (fail-fast if missing for `group_results_export_requested`); SQS timeout 1s; BDD injects mock via context. The `propagation` command attaches the dispatcher with `Application.ContextWithEventDispatcher`.
+**Design:** dispatch after commit (Lambda-safe); errors logged, request still succeeds; `request_id` copied from context (`middleware.GetReqID`), never invented — HTTP from chi RequestID; `handle-event` propagates inbound envelope `request_id` (fail-fast if missing for `group_results_export_requested`); SQS timeout 1s; BDD injects mock via context. Commands that must emit events outside an HTTP request attach the dispatcher as listed in [cli.md](cli.md).
 
 ## Versioning
 

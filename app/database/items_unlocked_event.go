@@ -1,11 +1,32 @@
 package database
 
 import (
+	"context"
 	"slices"
 	"strconv"
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app/event"
 )
+
+// pendingPropagatedUnlocks holds unlocks granted in the current transaction so they can be
+// dispatched only after that transaction commits. A retry or rollback drops the slice.
+type pendingPropagatedUnlocks struct {
+	rows []unlockedItemRow
+}
+
+func pendingPropagatedUnlocksFromContext(ctx context.Context) *pendingPropagatedUnlocks {
+	pending, _ := ctx.Value(pendingPropagatedUnlocksContextKey).(*pendingPropagatedUnlocks)
+	return pending
+}
+
+func rememberPropagatedUnlocks(store *DataStore, unlocked []unlockedItemRow) {
+	if len(unlocked) == 0 {
+		return
+	}
+	// Unlocking always runs inside DataStore.InTransaction, which installs the collector.
+	pending := pendingPropagatedUnlocksFromContext(store.ctx())
+	pending.rows = append(pending.rows, unlocked...)
+}
 
 type unlockedItemRow struct {
 	ParticipantID int64
@@ -18,6 +39,13 @@ type unlockEventKey struct {
 	sourceItemID  int64
 }
 
+func (s *DataStore) dispatchPendingPropagatedUnlocks(pending *pendingPropagatedUnlocks) {
+	if len(pending.rows) == 0 {
+		return
+	}
+	dispatchPropagatedItemsUnlocked(s, pending.rows)
+}
+
 func dispatchPropagatedItemsUnlocked(store *DataStore, unlocked []unlockedItemRow) {
 	grouped := map[unlockEventKey][]int64{}
 	for _, row := range unlocked {
@@ -26,18 +54,27 @@ func dispatchPropagatedItemsUnlocked(store *DataStore, unlocked []unlockedItemRo
 	}
 
 	for key, itemIDs := range grouped {
-		payload := map[string]any{
-			"participant_id":        strconv.FormatInt(key.participantID, 10),
-			"unlock_source_item_id": strconv.FormatInt(key.sourceItemID, 10),
-			"unlocked_item_ids":     Int64IDsAsDecimalStrings(itemIDs),
-			"direct":                false,
-			"submitter_id":          nil,
-		}
-		if memberIDs := TeamMemberIDsForUnlockEvent(store, key.participantID); memberIDs != nil {
-			payload["member_ids"] = memberIDs
-		}
-		event.Dispatch(store.ctx(), event.TypeItemsUnlocked, payload)
+		event.Dispatch(store.ctx(), event.TypeItemsUnlocked, ItemsUnlockedEventPayload(
+			store, key.participantID, key.sourceItemID, itemIDs, false, nil))
 	}
+}
+
+// ItemsUnlockedEventPayload builds the shared items_unlocked payload. Direct unlocks pass the
+// submitter id; propagated unlocks pass nil. Callers add direct-only fields afterwards.
+func ItemsUnlockedEventPayload(
+	store *DataStore, participantID, sourceItemID int64, unlockedItemIDs []int64, direct bool, submitterID any,
+) map[string]any {
+	payload := map[string]any{
+		"participant_id":        strconv.FormatInt(participantID, 10),
+		"unlock_source_item_id": strconv.FormatInt(sourceItemID, 10),
+		"unlocked_item_ids":     Int64IDsAsDecimalStrings(unlockedItemIDs),
+		"direct":                direct,
+		"submitter_id":          submitterID,
+	}
+	if memberIDs := TeamMemberIDsForUnlockEvent(store, participantID); memberIDs != nil {
+		payload["member_ids"] = memberIDs
+	}
+	return payload
 }
 
 // TeamMemberIDsForUnlockEvent returns current user member ids when participantID is a team.

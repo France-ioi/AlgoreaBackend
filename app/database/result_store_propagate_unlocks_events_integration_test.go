@@ -3,6 +3,7 @@
 package database_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -87,6 +88,79 @@ func TestResultStore_Propagate_Unlocks_TeamParticipantIncludesMemberIDs(t *testi
 		assert.Equal(t, []string{"101"}, payload["member_ids"])
 		assert.Equal(t, false, payload["direct"])
 	}
+}
+
+func TestResultStore_Propagate_Unlocks_DispatchesItemsUnlockedAfterOuterTransactionCommits(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	db := testhelpers.SetupDBWithFixture(testhelpers.CreateTestContext(), "results_propagation/_common", "results_propagation/unlocks")
+	defer func() { _ = db.Close() }()
+
+	prepareDependencies(t, db)
+
+	mockDispatcher := event.NewMockDispatcher()
+	ctx := event.ContextWithDispatcher(db.GetContext(), mockDispatcher)
+	dataStore := database.NewDataStoreWithContext(ctx, db)
+
+	moveFromResultsPropagateToResultsPropagateInternal(dataStore)
+
+	var eventsDuringTxn []map[string]any
+	err := dataStore.InTransaction(func(s *database.DataStore) error {
+		require.NoError(t, s.Results().Propagate())
+		eventsDuringTxn = itemsUnlockedEvents(mockDispatcher)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Empty(t, eventsDuringTxn, "unlock events must wait until the outer transaction commits")
+
+	var grantedCount int64
+	require.NoError(t, dataStore.PermissionsGranted().Where("origin = 'item_unlocking'").Count(&grantedCount).Error())
+	assert.Equal(t, int64(6), grantedCount)
+
+	events := itemsUnlockedEvents(mockDispatcher)
+	require.NotEmpty(t, events)
+
+	got := map[string][]string{}
+	for _, payload := range events {
+		assert.Equal(t, false, payload["direct"])
+		assert.Equal(t, "101", payload["participant_id"])
+		assert.Nil(t, payload["submitter_id"])
+		source, ok := payload["unlock_source_item_id"].(string)
+		require.True(t, ok)
+		ids, ok := payload["unlocked_item_ids"].([]string)
+		require.True(t, ok)
+		got[source] = ids
+	}
+	assert.Equal(t, map[string][]string{
+		"1": {"1001", "1002"},
+		"3": {"2001", "2002"},
+		"4": {"4001", "4002"},
+	}, got)
+}
+
+func TestResultStore_Propagate_Unlocks_DoesNotDispatchItemsUnlockedWhenOuterTransactionRollsBack(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	db := testhelpers.SetupDBWithFixture(testhelpers.CreateTestContext(), "results_propagation/_common", "results_propagation/unlocks")
+	defer func() { _ = db.Close() }()
+
+	prepareDependencies(t, db)
+
+	mockDispatcher := event.NewMockDispatcher()
+	ctx := event.ContextWithDispatcher(db.GetContext(), mockDispatcher)
+	dataStore := database.NewDataStoreWithContext(ctx, db)
+
+	moveFromResultsPropagateToResultsPropagateInternal(dataStore)
+	err := dataStore.InTransaction(func(s *database.DataStore) error {
+		require.NoError(t, s.Results().Propagate())
+		return errors.New("forced outer transaction rollback")
+	})
+	require.Error(t, err)
+
+	var grantedCount int64
+	require.NoError(t, dataStore.PermissionsGranted().Where("origin = 'item_unlocking'").Count(&grantedCount).Error())
+	assert.Zero(t, grantedCount)
+	assert.Empty(t, itemsUnlockedEvents(mockDispatcher))
 }
 
 func TestResultStore_Propagate_Unlocks_DoesNotDispatchItemsUnlockedWhenChunkRollsBack(t *testing.T) {

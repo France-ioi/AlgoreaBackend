@@ -26,7 +26,7 @@ service.SchedulePropagation(store, srv.IsPropagationAsync(), []string{"results"}
 
 **Soft budget:** `propagation --max-duration` stops between committed chunks (permissions + results, including `results_recompute_for_items`). Leftover rows stay queued. A bare `propagation` run drains itself (always schedules both). Quiet systems with no later trigger can leave work stale — trade-off vs Lambda mid-transaction kills.
 
-**Post-unlock:** after unlocks, `computeAllAccess()` may run with `postUnlockPermissionsBudget` (30s), inside the CLI shutdown margin (90s). Residual permissions stay in `permissions_propagate`. Newly granted unlocks dispatch `items_unlocked` after the unlock chunk commits; a rolled-back chunk emits nothing. The `propagation` command puts the event dispatcher on the store context (`Application.ContextWithEventDispatcher`).
+**Post-unlock:** after unlocks, `computeAllAccess()` may run with `postUnlockPermissionsBudget` (30s), inside the CLI shutdown margin (90s). Residual permissions stay in `permissions_propagate`. Newly granted unlocks dispatch `items_unlocked` after commit: after the unlock chunk when propagation runs on its own, or after the outer request transaction when a caller such as create-item propagates inside that transaction. A rolled-back transaction emits nothing. Dispatcher attachment for CLI runs is listed in [cli.md](cli.md); the event contract is in [events.md](events.md).
 
 **Recomputed fields:** `latest_activity_at`, `tasks_tried`, `tasks_with_help`, `validated_at`, `score_computed`.
 

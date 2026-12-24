@@ -196,7 +196,8 @@ func (s *ResultStore) UnlockDirectDependents(participantID, attemptID, itemID in
 		VALUES (CONNECTION_ID(), ?, ?, ?, 'propagating')`,
 		participantID, attemptID, itemID).Error())
 
-	_, unlockedIDs := unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(s.DataStore, &participantID)
+	// save-grade dispatches the direct items_unlocked event after its own commit.
+	_, unlockedIDs := unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(s.DataStore, &participantID, false)
 	return golang.NewSet(unlockedIDs...), nil
 }
 
@@ -284,7 +285,7 @@ func (s *ResultStore) propagate(collectUnlockedItemsForParticipant *int64) (
 		CallBeforePropagationStepHook(PropagationStepResultsInsideNamedLockItemUnlocking)
 
 		itemsUnlockedCountAtStep, participantItemsUnlockedAtStep := unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
-			s.DataStore, collectUnlockedItemsForParticipant)
+			s.DataStore, collectUnlockedItemsForParticipant, true)
 		itemsUnlockedCount += itemsUnlockedCountAtStep
 		participantItemsUnlocked.Add(participantItemsUnlockedAtStep...)
 
@@ -619,7 +620,9 @@ func recomputeResultsMarkedAsToBeRecomputedAndMarkThemAsToBePropagated(store *Da
 	}
 }
 
-func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataStore, collectUnlockedItemsForParticipant *int64) (
+func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
+	store *DataStore, collectUnlockedItemsForParticipant *int64, recordPropagatedUnlockEvents bool,
+) (
 	unlockedItemsCount int64, participantItemsUnlocked []int64,
 ) {
 	var newlyUnlocked []unlockedItemRow
@@ -712,14 +715,12 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(store *DataSt
 			"Duration of final step of results propagation: %d rows affected",
 			result.RowsAffected)
 
+		if recordPropagatedUnlockEvents {
+			rememberPropagatedUnlocks(store, newlyUnlocked)
+		}
+
 		return nil
 	}))
-
-	// Direct unlocks from save-grade stay inside the request transaction; that handler
-	// dispatches after its own commit. Background chunks commit here.
-	if len(newlyUnlocked) > 0 && !store.IsInTransaction() {
-		dispatchPropagatedItemsUnlocked(store, newlyUnlocked)
-	}
 
 	return unlockedItemsCount, participantItemsUnlocked
 }

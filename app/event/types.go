@@ -8,9 +8,6 @@ const (
 	// TypeGradeSaved is dispatched when a grade is saved for an answer.
 	TypeGradeSaved = "grade_saved"
 
-	// TypeItemUnlocked is the unused singular name kept so existing references still compile.
-	TypeItemUnlocked = "item_unlocked"
-
 	// TypeItemsUnlocked is dispatched when unlock permissions are newly granted.
 	TypeItemsUnlocked = "items_unlocked"
 
