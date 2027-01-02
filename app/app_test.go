@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/middleware"
 	"github.com/go-sql-driver/mysql"
 	"github.com/sirupsen/logrus" //nolint:depguard // allow to use logrus here as an exception to reference logrus.ErrorLevel in tests
 	"github.com/spf13/viper"
@@ -716,4 +717,17 @@ func TestApplication_ContextWithEventDispatcher(t *testing.T) {
 	require.Len(t, events, 1)
 	assert.Equal(t, "staging", events[0].Instance)
 	assert.Equal(t, event.TypeGroupResultsExportCompleted, events[0].Type)
+	assert.NotEmpty(t, events[0].RequestID)
+	assert.Equal(t, events[0].RequestID, middleware.GetReqID(ctx))
+}
+
+func TestApplication_ContextWithEventDispatcher_PreservesExistingRequestID(t *testing.T) {
+	mockDispatcher := event.NewMockDispatcher()
+	application := &Application{
+		EventDispatcher: mockDispatcher,
+		EventInstance:   "staging",
+	}
+	ctx := context.WithValue(context.Background(), middleware.RequestIDKey, "http-req-id")
+	ctx = application.ContextWithEventDispatcher(ctx)
+	assert.Equal(t, "http-req-id", middleware.GetReqID(ctx))
 }

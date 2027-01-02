@@ -181,6 +181,29 @@ func TestDataStore_InTransaction_NoErrors(t *testing.T) {
 	assert.NoError(t, mock.ExpectationsWereMet())
 }
 
+func TestDataStore_InTransaction_ReturnsErrorWhenPropagationSourceSessionVarFails(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	db, mock := NewDBMock()
+	defer func() { _ = db.Close() }()
+
+	expectedError := errors.New("cannot set source")
+	mock.ExpectBegin()
+	mock.ExpectExec("^SET @propagation_source_id = \\?$").
+		WithArgs("req-1").
+		WillReturnError(expectedError)
+	mock.ExpectRollback()
+
+	ctx := ContextWithPropagationSourceID(db.GetContext(), "req-1")
+	gotError := NewDataStoreWithContext(ctx, db).InTransaction(func(*DataStore) error {
+		assert.Fail(t, "should not be called")
+		return nil
+	})
+
+	assert.Equal(t, expectedError, gotError)
+	assert.NoError(t, mock.ExpectationsWereMet())
+}
+
 func TestDataStore_InTransaction_DBError(t *testing.T) {
 	testoutput.SuppressIfPasses(t)
 

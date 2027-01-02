@@ -28,6 +28,7 @@ propagation:
   async: false              # true → dispatch propagation_requested (needs event.dispatcher=sqs)
   disableForResults: false
   logChunkCounters: true
+  maxDuration: 900s         # handle-event budget for propagation_requested; CLI --max-duration still overrides a manual run
 ```
 
 If `async: true` without SQS dispatcher, scheduling logs an error and skips (no sync fallback). Startup rejects legacy `server.propagation_endpoint` / `server.disableResultsPropagation` (`ALGOREA_SERVER__*`) — a silent ignore would leave async false and run work inside API requests. Migrate to `propagation.async` + `event.dispatcher: sqs` and `propagation.disableForResults`. Commands that only `LoadConfig`/`DBConfig` (e.g. `db-migrate`) skip this check.

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/go-chi/chi/middleware"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,8 +36,10 @@ func TestRunRecomputeResultsCommand_AttachesEventDispatcher(t *testing.T) {
 		return application, nil
 	})
 	var dispatcherOnStore event.Dispatcher
+	var requestIDOnStore string
 	monkey.Patch(recomputeResultsForChaptersAndSkills, func(store *database.DataStore) error {
 		dispatcherOnStore = event.DispatcherFromContext(store.GetContext())
+		requestIDOnStore = middleware.GetReqID(store.GetContext())
 		return nil
 	})
 	defer monkey.UnpatchAll()
@@ -46,6 +49,7 @@ func TestRunRecomputeResultsCommand_AttachesEventDispatcher(t *testing.T) {
 	cmd.SetOut(&out)
 	require.NoError(t, runRecomputeResultsCommand(cmd, nil))
 	assert.Equal(t, mockDispatcher, dispatcherOnStore)
+	assert.NotEmpty(t, requestIDOnStore)
 	assert.Contains(t, out.String(), "Done.")
 	require.NoError(t, mock.ExpectationsWereMet())
 }

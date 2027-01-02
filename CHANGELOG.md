@@ -1,6 +1,13 @@
 # Changelog
 All notable changes to this project will be documented in this file.
 
+## Unreleased
+
+- every event carries a non-empty `request_id`; a missing id is created and logged
+- `handle-event` accepts `propagation_requested`, runs under its own id, and logs the inbound id
+- queued result-propagation rows record the originating request in invisible `source_id`; propagated `items_unlocked` events reuse that id when known
+- `propagation.maxDuration` (default `900s`) is the `handle-event` time budget; the CLI `--max-duration` flag is unchanged
+
 ## [v2.74.0](https://github.com/France-ioi/AlgoreaBackend/compare/v2.73.0...v2.74.0) - 2026-12-24
 
 - remove `GET /items/{item_id}/answers`

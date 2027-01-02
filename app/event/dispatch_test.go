@@ -2,6 +2,7 @@ package event
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/go-chi/chi/middleware"
@@ -19,7 +20,7 @@ func TestDispatch_NoopWhenNoDispatcher(_ *testing.T) {
 
 func TestDispatch_SendsEventToDispatcher(t *testing.T) {
 	mockDispatcher := NewMockDispatcher()
-	ctx, _, _ := logging.NewContextWithNewMockLogger()
+	ctx, _, hook := logging.NewContextWithNewMockLogger()
 	ctx = ContextWithDispatcher(ctx, mockDispatcher)
 
 	payload := map[string]any{
@@ -38,7 +39,26 @@ func TestDispatch_SendsEventToDispatcher(t *testing.T) {
 	assert.Equal(t, EventVersion, event.Version)
 	assert.Equal(t, payload, event.Payload)
 	assert.NotZero(t, event.Time)
-	assert.Empty(t, event.RequestID)
+	assert.NotEmpty(t, event.RequestID)
+
+	foundErrorLog := false
+	for _, entry := range hook.AllEntries() {
+		if entry.Level.String() == "error" && entry.Message == "missing request_id when dispatching event" {
+			foundErrorLog = true
+			break
+		}
+	}
+	assert.True(t, foundErrorLog)
+}
+
+func TestEvent_JSONAlwaysIncludesRequestID(t *testing.T) {
+	raw, err := json.Marshal(&Event{Type: TypeSubmissionCreated, RequestID: "req-1"})
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"request_id":"req-1"`)
+
+	raw, err = json.Marshal(&Event{Type: TypeSubmissionCreated})
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"request_id":""`)
 }
 
 func TestDispatch_PreservesExistingRequestID(t *testing.T) {

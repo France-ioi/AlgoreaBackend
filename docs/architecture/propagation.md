@@ -19,14 +19,14 @@ service.SchedulePropagation(store, srv.IsPropagationAsync(), []string{"results"}
 
 ## Results algorithm
 
-1. Mark rows in `results_propagate` (append-only inbox: `AUTO_INCREMENT` `id` PK only — no uniqueness on `(participant_id, attempt_id, item_id)`, no FK, no `state` index — so API writers do not contend with the drain)
+1. Mark rows in `results_propagate` (append-only inbox: `AUTO_INCREMENT` `id` PK only — no uniqueness on `(participant_id, attempt_id, item_id)`, no FK, no `state` index — so API writers do not contend with the drain). HTTP requests store their request id in the invisible `source_id` column (Go writers and the six queueing triggers via `@propagation_source_id`). Worker-queued rows leave it null.
 2. Drain `results_propagate` → `results_propagate_internal` by high-water-mark chunks under `READ COMMITTED` (each id-range chunk its own short transaction)
 3. Per chunk: mark `propagating` → parents `to_be_recomputed` → unlock deps → recompute aggregates → mark changed as `to_be_propagated`
 4. Repeat until empty
 
-**Soft budget:** `propagation --max-duration` stops between committed chunks (permissions + results, including `results_recompute_for_items`). Leftover rows stay queued. A bare `propagation` run drains itself (always schedules both). Quiet systems with no later trigger can leave work stale — trade-off vs Lambda mid-transaction kills.
+**Soft budget:** `propagation --max-duration` stops between committed chunks (permissions + results, including `results_recompute_for_items`). `handle-event` uses `propagation.maxDuration` (default 900s) for `propagation_requested`. Leftover rows stay queued. A bare `propagation` run drains itself (always schedules both). Quiet systems with no later trigger can leave work stale — trade-off vs Lambda mid-transaction kills. When internal rows merge, the latest known `source_id` wins; a null source never replaces a known one.
 
-**Post-unlock:** after unlocks, `computeAllAccess()` may run with `postUnlockPermissionsBudget` (30s), inside the CLI shutdown margin (90s). Residual permissions stay in `permissions_propagate`. Newly granted unlocks dispatch `items_unlocked` after commit: after the unlock chunk when propagation runs on its own, or after the outer request transaction when a caller such as create-item propagates inside that transaction. A rolled-back transaction emits nothing. Dispatcher attachment for CLI runs is listed in [cli.md](cli.md); the event contract is in [events.md](events.md).
+**Post-unlock:** after unlocks, `computeAllAccess()` may run with `postUnlockPermissionsBudget` (30s), inside the CLI shutdown margin (90s). Residual permissions stay in `permissions_propagate`. Newly granted unlocks dispatch `items_unlocked` after commit: after the unlock chunk when propagation runs on its own, or after the outer request transaction when a caller such as create-item propagates inside that transaction. The event `request_id` is the row's `source_id` when known, otherwise the run id. A rolled-back transaction emits nothing. Dispatcher attachment for CLI runs is listed in [cli.md](cli.md); the event contract is in [events.md](events.md).
 
 **Recomputed fields:** `latest_activity_at`, `tasks_tried`, `tasks_with_help`, `validated_at`, `score_computed`.
 

@@ -269,10 +269,15 @@ func updateChildrenAndRunListeners(
 		propagationsToRun = []string{"permissions", "results"}
 	} else if formData.IsSet("no_score") || formData.IsSet("validation_type") {
 		// results data of the task will be zeroed
+		var sourceID any
+		if id := database.PropagationSourceIDFromContext(store.GetContext()); id != "" {
+			sourceID = id
+		}
 		service.MustNotBeError(
-			store.Exec("INSERT INTO results_propagate (participant_id, attempt_id, item_id, state) ?",
+			store.Exec("INSERT INTO results_propagate (participant_id, attempt_id, item_id, state, source_id) ?",
 				store.Results().Where("item_id = ?", itemID).
-					Select("participant_id, attempt_id, item_id, 'to_be_recomputed' AS state").QueryExpr()).Error())
+					Select("participant_id, attempt_id, item_id, 'to_be_recomputed' AS state, ? AS source_id",
+						sourceID).QueryExpr()).Error())
 
 		propagationsToRun = []string{"results"}
 	}

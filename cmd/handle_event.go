@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"github.com/go-chi/chi/middleware"
 	_ "github.com/go-sql-driver/mysql" // use to force database/sql to use mysql
@@ -20,12 +21,17 @@ import (
 	"github.com/France-ioi/AlgoreaBackend/v2/app/logging"
 )
 
+const (
+	detailTypeGroupResultsExportRequested = "group_results_export_requested"
+	detailTypePropagationRequested        = "propagation_requested"
+)
+
 func init() { //nolint:gochecknoinits // cobra suggests using init functions to add commands
 	handleEventCmd := &cobra.Command{
 		Use:   "handle-event [environment]",
 		Short: "handle an EventBridge event from stdin",
 		Long: `Reads an EventBridge event JSON from stdin, dispatches on detail-type,
-and runs the matching worker (e.g. group_results_export_requested).`,
+and runs the matching worker (group_results_export_requested, propagation_requested).`,
 		Args: cobra.MaximumNArgs(1),
 		RunE: runHandleEventCommand,
 	}
@@ -75,32 +81,55 @@ func handleEventJSON(ctx context.Context, application *app.Application, raw []by
 		return fmt.Errorf("invalid EventBridge event JSON: %w", err)
 	}
 
-	detailType := envelope.DetailType
-	var detail eventDetailEnvelope
-	if len(envelope.Detail) > 0 {
-		if err := json.Unmarshal(envelope.Detail, &detail); err != nil {
-			return fmt.Errorf("invalid EventBridge detail JSON: %w", err)
-		}
-		if detailType == "" {
-			detailType = detail.Type
-		}
-		if detail.RequestID != "" {
-			ctx = context.WithValue(ctx, middleware.RequestIDKey, detail.RequestID)
-		}
+	detailType, detail, err := parseEventDetail(envelope)
+	if err != nil {
+		return err
+	}
+	// Exports adopt the inbound id: one event causes exactly one job.
+	if detailType == detailTypeGroupResultsExportRequested && detail.RequestID != "" {
+		ctx = context.WithValue(ctx, middleware.RequestIDKey, detail.RequestID)
 	}
 
 	logging.EntryFromContext(ctx).WithField("detail_type", detailType).Info("handling event")
 
 	switch detailType {
-	case "group_results_export_requested":
+	case detailTypeGroupResultsExportRequested:
 		if detail.RequestID == "" {
 			return errors.New("missing request_id in event envelope")
 		}
 		return handleGroupResultsExportRequested(ctx, application, detail.Payload)
+	case detailTypePropagationRequested:
+		return handlePropagationRequested(ctx, application, detail.RequestID)
 	default:
 		logging.EntryFromContext(ctx).WithField("detail_type", detailType).Error("unknown event detail type")
 		return fmt.Errorf("unknown event detail type: %s", detailType)
 	}
+}
+
+func parseEventDetail(envelope eventBridgeEnvelope) (string, eventDetailEnvelope, error) {
+	detailType := envelope.DetailType
+	var detail eventDetailEnvelope
+	if len(envelope.Detail) == 0 {
+		return detailType, detail, nil
+	}
+	if err := json.Unmarshal(envelope.Detail, &detail); err != nil {
+		return "", eventDetailEnvelope{}, fmt.Errorf("invalid EventBridge detail JSON: %w", err)
+	}
+	if detailType == "" {
+		detailType = detail.Type
+	}
+	return detailType, detail, nil
+}
+
+func handlePropagationRequested(ctx context.Context, application *app.Application, inboundRequestID string) error {
+	entry := logging.EntryFromContext(ctx)
+	if inboundRequestID == "" {
+		entry.Warn("propagation_requested event has no request_id")
+	} else {
+		entry.WithField("inbound_request_id", inboundRequestID).Info("propagation requested")
+	}
+
+	return runPropagation(ctx, &cobra.Command{}, application, time.Now(), propagationMaxDurationFromConfig(application.Config))
 }
 
 func handleGroupResultsExportRequested(

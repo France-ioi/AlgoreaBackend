@@ -209,14 +209,14 @@ func (s *ResultStore) QueueAsyncResultsPropagation(participantID, attemptID, ite
 	s.mustBeInTransaction()
 
 	mustNotBeError(s.Exec(`
-		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state)
-		VALUES (?, ?, ?, 'to_be_propagated')`,
-		participantID, attemptID, itemID).Error())
+		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state, source_id)
+		VALUES (?, ?, ?, 'to_be_propagated', ?)`,
+		participantID, attemptID, itemID, s.propagationSourceIDSQLValue()).Error())
 
 	mustNotBeError(s.Exec(`
-		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state)
-		SELECT participant_id, attempt_id, item_id, state
-		FROM results_propagate_sync_conn`).Error())
+		INSERT INTO results_propagate (participant_id, attempt_id, item_id, state, source_id)
+		SELECT participant_id, attempt_id, item_id, state, ?
+		FROM results_propagate_sync_conn`, s.propagationSourceIDSQLValue()).Error())
 	mustNotBeError(s.Exec("DELETE FROM results_propagate_sync WHERE connection_id = CONNECTION_ID()").Error())
 	return nil
 }
@@ -341,6 +341,8 @@ func markAsPropagatingSomeResultsMarkedAsToBePropagatedAndMarkTheirParentsAsToBe
 				attempt_id BIGINT(20) NOT NULL,
 				item_id BIGINT(20) NOT NULL,
 				result_exists TINYINT(1) NOT NULL,
+				source_id VARCHAR(255) NULL,
+				source_inbox_id BIGINT NULL,
 				KEY result_exists (result_exists)
 			)`).Error())
 		defer func() {
@@ -359,12 +361,14 @@ func markAsPropagatingSomeResultsMarkedAsToBePropagatedAndMarkTheirParentsAsToBe
 		mustNotBeError(store.Exec(
 			"UPDATE "+resultsPropagateTableName+" SET state = 'propagating' WHERE state = 'to_be_propagated' LIMIT ?", chunkSize).Error())
 		result := store.db.Exec(`
-			INSERT INTO results_to_mark (participant_id, attempt_id, item_id, result_exists)
-			WITH results_to_insert (participant_id, attempt_id, item_id, result_exists) AS (
+			INSERT INTO results_to_mark (participant_id, attempt_id, item_id, result_exists, source_id, source_inbox_id)
+			WITH results_to_insert (participant_id, attempt_id, item_id, result_exists, source_id, source_inbox_id) AS (
 					SELECT results.participant_id,
 								 IF(attempts.root_item_id = results.item_id, attempts.parent_attempt_id, results.attempt_id) AS attempt_id,
 								 items_items.parent_item_id AS item_id,
-								 existing.participant_id IS NOT NULL AS result_exists
+								 existing.participant_id IS NOT NULL AS result_exists,
+								 ` + sourceColumnSQL(store, "results_propagate.source_id") + ` AS source_id,
+								 ` + sourceColumnSQL(store, "results_propagate.source_inbox_id") + ` AS source_inbox_id
 					FROM results
 					JOIN ` + resultsPropagateTableName + ` AS results_propagate USING(participant_id, attempt_id, item_id)
 					JOIN attempts ON attempts.participant_id = results.participant_id AND attempts.id = results.attempt_id
@@ -383,7 +387,8 @@ func markAsPropagatingSomeResultsMarkedAsToBePropagatedAndMarkTheirParentsAsToBe
 						(existing.participant_id IS NULL OR existing_propagate.state IS NULL OR existing_propagate.state != 'to_be_recomputed')
 			)
 			SELECT
-				results_to_insert.participant_id, results_to_insert.attempt_id, results_to_insert.item_id, results_to_insert.result_exists
+				results_to_insert.participant_id, results_to_insert.attempt_id, results_to_insert.item_id, results_to_insert.result_exists,
+				results_to_insert.source_id, results_to_insert.source_inbox_id
 			FROM results_to_insert
 			JOIN attempts ON attempts.participant_id = results_to_insert.participant_id AND attempts.id = results_to_insert.attempt_id
 			LEFT JOIN items_ancestors AS root_item_descendant
@@ -424,14 +429,27 @@ func markAsPropagatingSomeResultsMarkedAsToBePropagatedAndMarkTheirParentsAsToBe
 				WHERE NOT result_exists
 				ON DUPLICATE KEY UPDATE participant_id = results.participant_id`).Error())
 
-			mustNotBeError(store.Exec(`
-				INSERT INTO ` + resultsPropagateTableName +
-				` (` + golang.If(store.arePropagationsSync(), "connection_id, ") + `participant_id, attempt_id, item_id, state)
-				SELECT
-					` + golang.If(store.arePropagationsSync(), "CONNECTION_ID(), ") + `
-					results_to_mark.participant_id, results_to_mark.attempt_id, results_to_mark.item_id, 'to_be_recomputed'
-				FROM results_to_mark
-				ON DUPLICATE KEY UPDATE state = 'to_be_recomputed'`).Error())
+			if store.arePropagationsSync() {
+				mustNotBeError(store.Exec(`
+					INSERT INTO ` + resultsPropagateTableName +
+					` (connection_id, participant_id, attempt_id, item_id, state)
+					SELECT
+						CONNECTION_ID(),
+						results_to_mark.participant_id, results_to_mark.attempt_id, results_to_mark.item_id, 'to_be_recomputed'
+					FROM results_to_mark
+					ON DUPLICATE KEY UPDATE state = 'to_be_recomputed'`).Error())
+			} else {
+				mustNotBeError(store.Exec(`
+					INSERT INTO ` + resultsPropagateTableName +
+					` (participant_id, attempt_id, item_id, state, source_id, source_inbox_id)
+					SELECT
+						results_to_mark.participant_id, results_to_mark.attempt_id, results_to_mark.item_id, 'to_be_recomputed',
+						results_to_mark.source_id, results_to_mark.source_inbox_id
+					FROM results_to_mark
+					ON DUPLICATE KEY UPDATE
+						` + latestKnownSourceUpdateSQL(resultsPropagateTableName) + `,
+						state = 'to_be_recomputed'`).Error())
+			}
 		}
 
 		duration := time.Since(initTransactionTime)
@@ -641,7 +659,9 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
 				item_id BIGINT(20) NOT NULL,
 				can_view ENUM('none', 'content') NOT NULL,
 				can_enter_from DATETIME NOT NULL,
-				latest_update_at DATETIME NOT NULL
+				latest_update_at DATETIME NOT NULL,
+				source_id VARCHAR(255) NULL,
+				source_inbox_id BIGINT NULL
 			)`).Error)
 
 		defer store.db.Exec("DROP TEMPORARY TABLE items_to_unlock")
@@ -652,7 +672,9 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
 				SELECT results.participant_id, results.item_id AS source_item_id, items.id AS item_id,
 					IF(items.requires_explicit_entry, 'none', 'content') AS can_view,
 					IF(items.requires_explicit_entry, NOW(), '9999-12-31 23:59:59') AS can_enter_from,
-					NOW() AS latest_update_at
+					NOW() AS latest_update_at,
+					`+sourceColumnSQL(store, resultsPropagateTableName+".source_id")+`,
+					`+sourceColumnSQL(store, resultsPropagateTableName+".source_inbox_id")+`
 				FROM `+resultsPropagateTableName+`
 				JOIN results USING(participant_id, attempt_id, item_id)
 				JOIN item_dependencies ON item_dependencies.item_id = results.item_id AND
@@ -675,7 +697,7 @@ func unlockDependedItemsForResultsMarkedAsPropagatingAndUnmarkThem(
 
 		if result.RowsAffected > 0 {
 			mustNotBeError(store.Table("items_to_unlock").
-				Select("participant_id, source_item_id, item_id").
+				Select("participant_id, source_item_id, item_id, source_id, source_inbox_id").
 				Order("participant_id, source_item_id, item_id").
 				Scan(&newlyUnlocked).Error())
 			if collectUnlockedItemsForParticipant != nil {
@@ -747,22 +769,20 @@ func setResultsPropagationFromTableResultsRecomputeForItems(store *DataStore) {
 			before := beginPropagationChunkCounters(store)
 			// Insert a chunk of results for items marked as processing in results_recompute_for_items into results_propagate.
 			result := store.Exec(`
-				INSERT INTO results_propagate_internal
-					(
-						SELECT results.participant_id, results.attempt_id, results.item_id, 'to_be_recomputed' AS state
-						FROM results
-						LEFT JOIN results_propagate_internal
-							ON results_propagate_internal.participant_id = results.participant_id AND
-								results_propagate_internal.attempt_id = results.attempt_id AND
-								results_propagate_internal.item_id = results.item_id AND
-								results_propagate_internal.state = 'to_be_recomputed'
-						WHERE
-							results.item_id IN (
-								SELECT item_id FROM results_recompute_for_items WHERE is_being_processed
-							) AND
-							results_propagate_internal.participant_id IS NULL
-						LIMIT ?
-					)
+				INSERT INTO results_propagate_internal (participant_id, attempt_id, item_id, state)
+					SELECT results.participant_id, results.attempt_id, results.item_id, 'to_be_recomputed' AS state
+					FROM results
+					LEFT JOIN results_propagate_internal
+						ON results_propagate_internal.participant_id = results.participant_id AND
+							results_propagate_internal.attempt_id = results.attempt_id AND
+							results_propagate_internal.item_id = results.item_id AND
+							results_propagate_internal.state = 'to_be_recomputed'
+					WHERE
+						results.item_id IN (
+							SELECT item_id FROM results_recompute_for_items WHERE is_being_processed
+						) AND
+						results_propagate_internal.participant_id IS NULL
+					LIMIT ?
 				ON DUPLICATE KEY UPDATE state = 'to_be_recomputed'
 			`, chunkSize)
 			mustNotBeError(result.Error())
@@ -839,12 +859,15 @@ func moveFromResultsPropagateToResultsPropagateInternal(store *DataStore) bool {
 			chunkLastID = ids[len(ids)-1]
 
 			insertResult := store.Exec(`
-				INSERT INTO results_propagate_internal (participant_id, attempt_id, item_id, state)
-				SELECT participant_id, attempt_id, item_id, state
+				INSERT INTO results_propagate_internal (participant_id, attempt_id, item_id, state, source_id, source_inbox_id)
+				SELECT results_propagate.participant_id, results_propagate.attempt_id, results_propagate.item_id,
+					results_propagate.state, results_propagate.source_id, results_propagate.id
 				FROM results_propagate
 				JOIN results USING(participant_id, attempt_id, item_id)
 				WHERE results_propagate.id IN (?)
-				ON DUPLICATE KEY UPDATE state = IF(
+				ON DUPLICATE KEY UPDATE
+					`+latestKnownSourceUpdateSQL("results_propagate_internal")+`,
+					state = IF(
 					VALUES(state)='to_be_recomputed',
 					'to_be_recomputed',
 					IF(results_propagate_internal.state='propagating', 'to_be_propagated', results_propagate_internal.state)

@@ -124,6 +124,7 @@ func loadAppConfigs(config *viper.Viper) (*appConfigs, error) {
 	}
 	propagationConfig := PropagationConfig(config)
 	propagationConfig.SetDefault("logChunkCounters", true)
+	propagationConfig.SetDefault("maxDuration", "900s")
 
 	maxSelectExecutionTime, err := resolveMaxSelectExecutionTime(serverConfig)
 	if err != nil {
@@ -218,7 +219,11 @@ func (app *Application) Reset(config *viper.Viper, loggerOptional ...*logging.Lo
 
 // ContextWithEventDispatcher returns ctx with the application's event dispatcher and instance config,
 // so event.Dispatch works from CLI commands the same way as from HTTP handlers.
+// When ctx has no request id, one is created so every command invocation shares a single id.
 func (app *Application) ContextWithEventDispatcher(ctx context.Context) context.Context {
+	if middleware.GetReqID(ctx) == "" {
+		ctx = context.WithValue(ctx, middleware.RequestIDKey, event.NewRequestID())
+	}
 	ctx = event.ContextWithDispatcher(ctx, app.EventDispatcher)
 	return event.ContextWithConfig(ctx, app.EventInstance)
 }

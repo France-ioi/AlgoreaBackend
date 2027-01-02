@@ -57,7 +57,7 @@ event.Dispatch(httpRequest.Context(), event.TypeSubmissionCreated, map[string]in
 })
 ```
 
-**Design:** dispatch after commit (Lambda-safe); errors logged, request still succeeds; `request_id` copied from context (`middleware.GetReqID`), never invented — HTTP from chi RequestID; `handle-event` propagates inbound envelope `request_id` (fail-fast if missing for `group_results_export_requested`); SQS timeout 1s; BDD injects mock via context. Commands that must emit events outside an HTTP request attach the dispatcher as listed in [cli.md](cli.md).
+**Design:** dispatch after commit (Lambda-safe); errors logged, request still succeeds. Every event JSON includes a non-empty `request_id`. HTTP copies chi's request id. `Application.ContextWithEventDispatcher` creates an id when the context has none (CLI and worker runs). If `Dispatch` still finds no id, it creates one and logs an error. Propagated `items_unlocked` events use the queued row's `source_id` when present, otherwise the run id; the run id is logged as `req_id` and the event id as `event_request_id`. `handle-event` adopts the inbound envelope `request_id` for `group_results_export_requested` (fail-fast if missing). For `propagation_requested` it keeps its own run id and logs the inbound id. SQS timeout 1s; BDD injects mock via context. Commands that must emit events outside an HTTP request attach the dispatcher as listed in [cli.md](cli.md).
 
 ## Versioning
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/middleware"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -46,7 +47,7 @@ func TestEnablePropagationCommandDebugLogging(t *testing.T) {
 	db, mock := database.NewDBMock(ctx)
 	defer func() { _ = db.Close() }()
 
-	enablePropagationCommandDebugLogging(&app.Application{Database: db})
+	enablePropagationCommandDebugLogging(ctx)
 	assert.True(t, logger.IsDebugEnabled())
 	var logsBuilder strings.Builder
 	for _, entry := range logHook.AllEntries() {
@@ -80,9 +81,11 @@ func TestRunPropagationCommand_AttachesEventDispatcher(t *testing.T) {
 	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "SchedulePermissionsPropagation",
 		func(*database.DataStore) {})
 	var dispatcherOnStore event.Dispatcher
+	var requestIDOnStore string
 	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "ScheduleResultsPropagation",
 		func(s *database.DataStore) {
 			dispatcherOnStore = event.DispatcherFromContext(s.GetContext())
+			requestIDOnStore = middleware.GetReqID(s.GetContext())
 		})
 	defer monkey.UnpatchAll()
 
@@ -90,6 +93,7 @@ func TestRunPropagationCommand_AttachesEventDispatcher(t *testing.T) {
 	cmd := &cobra.Command{}
 	require.NoError(t, runPropagationCommand(&maxDuration)(cmd, []string{"test"}))
 	assert.Equal(t, mockDispatcher, dispatcherOnStore)
+	assert.NotEmpty(t, requestIDOnStore)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -128,6 +132,51 @@ func TestRunPropagationCommand_SuccessEnablesDebug(t *testing.T) {
 	require.NoError(t, runPropagationCommand(&maxDuration)(cmd, []string{"test"}))
 	assert.True(t, logger.IsDebugEnabled())
 	assert.Contains(t, out.String(), "Propagation done.")
+	require.NoError(t, mock.ExpectationsWereMet())
+}
+
+func TestRunPropagationCommand_LogsShareOneRequestID(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	logger, hook := logging.NewMockLogger()
+	ctx := logging.ContextWithLogger(context.Background(), logger)
+	db, mock := database.NewDBMock(ctx)
+	defer func() { _ = db.Close() }()
+
+	application := &app.Application{Database: db, EventDispatcher: event.NewMockDispatcher(), EventInstance: "test"}
+	monkey.Patch(app.New, func(...*logging.Logger) (*app.Application, error) {
+		return application, nil
+	})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "WithNamedLock",
+		func(s *database.DataStore, _ string, _ time.Duration, fn func(*database.DataStore) error) error {
+			return fn(s)
+		})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "InTransaction",
+		func(s *database.DataStore, fn func(*database.DataStore) error, _ ...*sql.TxOptions) error {
+			return fn(s)
+		})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "SchedulePermissionsPropagation",
+		func(*database.DataStore) {})
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "ScheduleResultsPropagation",
+		func(*database.DataStore) {})
+	defer monkey.UnpatchAll()
+
+	maxDuration := time.Duration(0)
+	cmd := &cobra.Command{}
+	require.NoError(t, runPropagationCommand(&maxDuration)(cmd, []string{"test"}))
+
+	var runID string
+	logged := 0
+	for _, entry := range hook.AllEntries() {
+		reqID, _ := entry.Data["req_id"].(string)
+		require.NotEmpty(t, reqID, "log line %q is missing req_id", entry.Message)
+		if runID == "" {
+			runID = reqID
+		}
+		assert.Equal(t, runID, reqID)
+		logged++
+	}
+	assert.Positive(t, logged)
 	require.NoError(t, mock.ExpectationsWereMet())
 }
 
@@ -249,10 +298,10 @@ func TestConfigurePropagationSoftDeadline(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	application := &app.Application{Database: db}
-	lockTimeout := configurePropagationSoftDeadline(application, time.Now(), propagationShutdownMargin+time.Minute)
+	lockTimeout := configurePropagationSoftDeadline(ctx, application, time.Now(), propagationShutdownMargin+time.Minute)
 	assert.Positive(t, lockTimeout)
 
-	_ = configurePropagationSoftDeadline(application, time.Now().Add(-time.Hour), propagationShutdownMargin+time.Second)
+	_ = configurePropagationSoftDeadline(ctx, application, time.Now().Add(-time.Hour), propagationShutdownMargin+time.Second)
 	var logsBuilder strings.Builder
 	for _, e := range logHook.AllEntries() {
 		logsBuilder.WriteString(e.Message)
@@ -264,7 +313,7 @@ func TestConfigurePropagationSoftDeadline(t *testing.T) {
 func TestConfigurePropagationSoftDeadline_NoLimit(t *testing.T) {
 	application := &app.Application{}
 	assert.Equal(t, propagationCommandLockTimeout,
-		configurePropagationSoftDeadline(application, time.Now(), 0))
+		configurePropagationSoftDeadline(context.Background(), application, time.Now(), 0))
 }
 
 func TestHandlePropagationLockError(t *testing.T) {
@@ -272,19 +321,15 @@ func TestHandlePropagationLockError(t *testing.T) {
 
 	logger, _ := logging.NewMockLogger()
 	ctx := logging.ContextWithLogger(context.Background(), logger)
-	db, mock := database.NewDBMock(ctx)
-	defer func() { _ = db.Close() }()
-	application := &app.Application{Database: db}
 	cmd := &cobra.Command{}
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 
-	require.NoError(t, handlePropagationLockError(cmd, application, database.ErrNamedLockWaitTimeoutExceeded))
+	require.NoError(t, handlePropagationLockError(ctx, cmd, database.ErrNamedLockWaitTimeoutExceeded))
 	assert.Contains(t, out.String(), "Propagation skipped")
 
-	err := handlePropagationLockError(cmd, application, errors.New("other"))
+	err := handlePropagationLockError(ctx, cmd, errors.New("other"))
 	require.Error(t, err)
-	require.NoError(t, mock.ExpectationsWereMet())
 }
 
 func TestPrintPropagationCompletion(t *testing.T) {
@@ -314,7 +359,7 @@ func TestStartPropagationSIGTERMHandler(t *testing.T) {
 
 	application := &app.Application{Database: db}
 	database.SetPropagationSoftDeadline(db, time.Now().Add(time.Hour))
-	stop := startPropagationSIGTERMHandler(application)
+	stop := startPropagationSIGTERMHandler(ctx, application)
 	defer stop()
 
 	// Ordering is load-bearing: Notify must run before Kill. signal.Notify redirects SIGTERM to

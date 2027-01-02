@@ -2,12 +2,24 @@ package event
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"time"
 
 	"github.com/go-chi/chi/middleware"
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app/logging"
 )
+
+// NewRequestID returns a non-empty correlation id for a command, worker run, or safety-net dispatch.
+func NewRequestID() string {
+	var bytes [16]byte
+	if _, err := rand.Read(bytes[:]); err != nil {
+		// crypto/rand.Read fails only if the OS CSPRNG is unavailable.
+		panic("cannot generate request_id: " + err.Error())
+	}
+	return hex.EncodeToString(bytes[:])
+}
 
 // dispatcherConfig holds configuration passed to the Dispatch function.
 type dispatcherConfig struct {
@@ -32,6 +44,12 @@ func configFromContext(ctx context.Context) *dispatcherConfig {
 // If no dispatcher is configured, this is a silent no-op.
 // Errors are logged but not returned (best-effort dispatch).
 func Dispatch(ctx context.Context, eventType string, payload map[string]any) {
+	DispatchWithRequestID(ctx, middleware.GetReqID(ctx), eventType, payload)
+}
+
+// DispatchWithRequestID sends an event with an explicit request_id.
+// An empty requestID falls back to the context, then to a generated id.
+func DispatchWithRequestID(ctx context.Context, requestID, eventType string, payload map[string]any) {
 	dispatcher := DispatcherFromContext(ctx)
 	if dispatcher == nil {
 		return // silent no-op when no dispatcher configured
@@ -42,13 +60,23 @@ func Dispatch(ctx context.Context, eventType string, payload map[string]any) {
 		instance = cfg.instance
 	}
 
+	if requestID == "" {
+		requestID = middleware.GetReqID(ctx)
+	}
+	if requestID == "" {
+		requestID = NewRequestID()
+		logging.EntryFromContext(ctx).
+			WithField("event_type", eventType).
+			Error("missing request_id when dispatching event")
+	}
+
 	evt := &Event{
 		Version:   EventVersion,
 		Type:      eventType,
 		SourceApp: SourceApp,
 		Instance:  instance,
 		Time:      time.Now(),
-		RequestID: middleware.GetReqID(ctx),
+		RequestID: requestID,
 		Payload:   payload,
 	}
 

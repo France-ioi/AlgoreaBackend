@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -10,6 +11,7 @@ import (
 
 	_ "github.com/go-sql-driver/mysql" // use to force database/sql to use mysql
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app"
 	"github.com/France-ioi/AlgoreaBackend/v2/app/appenv"
@@ -86,40 +88,69 @@ func runPropagationCommand(propagationMaxDuration *time.Duration) func(cmd *cobr
 			return err
 		}
 
-		// Batch job only: surface per-chunk Debug duration/counter logs without raising the API server level.
-		enablePropagationCommandDebugLogging(application)
-
-		lockTimeout := configurePropagationSoftDeadline(application, startTime, *propagationMaxDuration)
-		stopSIGTERM := startPropagationSIGTERMHandler(application)
-		defer stopSIGTERM()
-
 		storeCtx := application.ContextWithEventDispatcher(application.Database.GetContext())
-		err = database.NewDataStoreWithContext(storeCtx, application.Database).
-			WithNamedLock(propagationCommandLockName, lockTimeout, func(s *database.DataStore) error {
-				return s.InTransaction(func(store *database.DataStore) error {
-					store.SchedulePermissionsPropagation()
-					store.ScheduleResultsPropagation()
-					return nil
-				})
-			})
-		if err != nil {
-			return handlePropagationLockError(cmd, application, err)
-		}
-
-		printPropagationCompletion(cmd, application.Database)
-		return nil
+		return runPropagation(storeCtx, cmd, application, startTime, *propagationMaxDuration)
 	}
 }
 
-func enablePropagationCommandDebugLogging(application *app.Application) {
-	logger := logging.LoggerFromContext(application.Database.GetContext())
+// runPropagation drains permission and results queues under the command lock.
+// Shared by the propagation CLI command and by handle-event for propagation_requested.
+func runPropagation(
+	storeCtx context.Context, cmd *cobra.Command, application *app.Application, startTime time.Time, maxDuration time.Duration,
+) error {
+	if err := validatePropagationMaxDuration(maxDuration); err != nil {
+		return err
+	}
+
+	// Batch job only: surface per-chunk Debug duration/counter logs without raising the API server level.
+	enablePropagationCommandDebugLogging(storeCtx)
+
+	lockTimeout := configurePropagationSoftDeadline(storeCtx, application, startTime, maxDuration)
+	stopSIGTERM := startPropagationSIGTERMHandler(storeCtx, application)
+	defer stopSIGTERM()
+
+	err := database.NewDataStoreWithContext(storeCtx, application.Database).
+		WithNamedLock(propagationCommandLockName, lockTimeout, func(s *database.DataStore) error {
+			return s.InTransaction(func(store *database.DataStore) error {
+				store.SchedulePermissionsPropagation()
+				store.ScheduleResultsPropagation()
+				return nil
+			})
+		})
+	if err != nil {
+		return handlePropagationLockError(storeCtx, cmd, err)
+	}
+
+	printPropagationCompletion(cmd, application.Database)
+	return nil
+}
+
+const defaultPropagationMaxDuration = 900 * time.Second
+
+func propagationMaxDurationFromConfig(config *viper.Viper) time.Duration {
+	if config == nil {
+		return defaultPropagationMaxDuration
+	}
+	raw := app.PropagationConfig(config).GetString("maxDuration")
+	if raw == "" {
+		return defaultPropagationMaxDuration
+	}
+	duration, err := time.ParseDuration(raw)
+	if err != nil || duration <= 0 {
+		return defaultPropagationMaxDuration
+	}
+	return duration
+}
+
+func enablePropagationCommandDebugLogging(ctx context.Context) {
+	logger := logging.LoggerFromContext(ctx)
 	logger.ForceDebugLevel()
-	logger.WithContext(application.Database.GetContext()).
+	logger.WithContext(ctx).
 		Info("propagation command: logging level raised to debug for this process only")
 }
 
 func configurePropagationSoftDeadline(
-	application *app.Application, startTime time.Time, maxDuration time.Duration,
+	ctx context.Context, application *app.Application, startTime time.Time, maxDuration time.Duration,
 ) time.Duration {
 	if maxDuration <= 0 {
 		return propagationCommandLockTimeout
@@ -127,7 +158,7 @@ func configurePropagationSoftDeadline(
 	deadline := startTime.Add(maxDuration - propagationShutdownMargin)
 	database.SetPropagationSoftDeadline(application.Database, deadline)
 	lockTimeout := propagationLockTimeout(time.Until(deadline))
-	logEntry := logging.EntryFromContext(application.Database.GetContext())
+	logEntry := logging.EntryFromContext(ctx)
 	logEntry.Infof("propagation soft deadline %v, named-lock timeout %v", deadline.UTC(), lockTimeout)
 	if time.Until(deadline) <= 0 {
 		logEntry.Warnf(
@@ -142,14 +173,13 @@ func configurePropagationSoftDeadline(
 // a non-zero failure on the next DB acquire; the deferred Close handles cleanup on return.
 // Note: a plain CLI/Lambda invocation of this subcommand does not register a Lambda extension, so
 // SIGTERM may not be delivered on the production propagation path today.
-func startPropagationSIGTERMHandler(application *app.Application) (stop func()) {
+func startPropagationSIGTERMHandler(ctx context.Context, application *app.Application) (stop func()) {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, syscall.SIGTERM)
 	stopSignals := make(chan struct{})
 	go func() {
 		select {
 		case <-sigCh:
-			ctx := application.Database.GetContext()
 			logging.EntryFromContext(ctx).Info(
 				"Got SIGTERM, expiring soft deadline so propagation stops between chunks")
 			database.SetPropagationSoftDeadline(application.Database, time.Now())
@@ -163,13 +193,13 @@ func startPropagationSIGTERMHandler(application *app.Application) (stop func()) 
 }
 
 func handlePropagationLockError(
-	cmd *cobra.Command, application *app.Application, err error,
+	ctx context.Context, cmd *cobra.Command, err error,
 ) error {
 	// Overlapping EventBridge invocations are expected with the short lock wait; skip cleanly.
 	// Residual lost-wakeup (writer commits after the holder’s last drain pass) is accepted —
 	// a later event or periodic safety-net propagation run drains remaining rows.
 	if errors.Is(err, database.ErrNamedLockWaitTimeoutExceeded) {
-		logging.EntryFromContext(application.Database.GetContext()).Info(
+		logging.EntryFromContext(ctx).Info(
 			"propagation skipped: named lock not acquired (another invocation holds it)")
 		cmd.Println("Propagation skipped: could not acquire lock.")
 		return nil

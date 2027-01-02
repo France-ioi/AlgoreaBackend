@@ -4,6 +4,7 @@ package testhelpers
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -133,4 +134,35 @@ func toFloat64(value any) (float64, bool) {
 		return float64(numValue), true
 	}
 	return 0, false
+}
+
+// QueuedPropagationSourceShouldMatchDispatchedRequestID checks that queued async propagation
+// rows recorded the request_id of the HTTP request that caused them.
+func (ctx *TestContext) QueuedPropagationSourceShouldMatchDispatchedRequestID() error {
+	var requestID string
+	for _, dispatched := range ctx.mockEventDispatcher.GetEvents() {
+		if dispatched.RequestID != "" {
+			requestID = dispatched.RequestID
+			break
+		}
+	}
+	if requestID == "" {
+		return errors.New("no dispatched event carried a request_id")
+	}
+
+	var sources []string
+	if err := ctx.application.Database.Raw(
+		"SELECT DISTINCT source_id FROM results_propagate WHERE source_id IS NOT NULL",
+	).Pluck("source_id", &sources).Error(); err != nil {
+		return err
+	}
+	if len(sources) == 0 {
+		return errors.New("no queued results_propagate row recorded a source_id")
+	}
+	for _, source := range sources {
+		if source != requestID {
+			return fmt.Errorf("queued source_id %q does not match request_id %q", source, requestID)
+		}
+	}
+	return nil
 }
