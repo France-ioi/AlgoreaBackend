@@ -40,12 +40,20 @@ func (s *ResultStore) GetHintsInfoForActiveAttempt(participantID, attemptID, ite
 func (s *ResultStore) MarkAsToBePropagated(participantID, attemptID, itemID int64, propagateNow bool) error {
 	propagationsAreSync := s.arePropagationsSync()
 	resultsPropagateTableName := golang.IfElse(propagationsAreSync, "results_propagate_sync_conn", "results_propagate")
-	err := s.Exec(`
-		INSERT INTO `+resultsPropagateTableName+
-		` (`+golang.If(propagationsAreSync, "connection_id, ")+`participant_id, attempt_id, item_id, state)
-		VALUES(`+golang.If(propagationsAreSync, "CONNECTION_ID(), ")+`?, ?, ?, 'to_be_propagated')
-		`+golang.If(propagationsAreSync, "ON DUPLICATE KEY UPDATE state = IF(state='propagating', 'to_be_propagated', state)"),
-		participantID, attemptID, itemID).Error()
+	var err error
+	if propagationsAreSync {
+		err = s.Exec(`
+			INSERT INTO `+resultsPropagateTableName+
+			` (connection_id, participant_id, attempt_id, item_id, state)
+			VALUES(CONNECTION_ID(), ?, ?, ?, 'to_be_propagated')
+			ON DUPLICATE KEY UPDATE state = IF(state='propagating', 'to_be_propagated', state)`,
+			participantID, attemptID, itemID).Error()
+	} else {
+		err = s.Exec(`
+			INSERT INTO results_propagate (participant_id, attempt_id, item_id, state, source_id)
+			VALUES(?, ?, ?, 'to_be_propagated', ?)`,
+			participantID, attemptID, itemID, s.propagationSourceIDSQLValue()).Error()
+	}
 	if err == nil && propagateNow {
 		s.ScheduleResultsPropagation()
 	}

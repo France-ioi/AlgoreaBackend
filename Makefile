@@ -40,7 +40,7 @@ endif
 ifdef DIRECTORY
 	TEST_DIR=$(DIRECTORY)
 else
-	TEST_DIR=./app/...
+	TEST_DIR=./app/... ./cmd/...
 endif
 ifdef DIRECTORY
 	TEST_BDD_DIR=$(DIRECTORY)

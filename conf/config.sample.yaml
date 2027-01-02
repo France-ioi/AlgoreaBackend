@@ -60,6 +60,7 @@ propagation:
   async: false # dispatch a propagation_requested event instead of propagating synchronously; requires event.dispatcher=sqs
   disableForResults: false # Disable the propagation of results.
   logChunkCounters: true # performance_schema counters around each chunk (needs performance_schema=ON)
+  maxDuration: 900s # handle-event budget for propagation_requested; the CLI --max-duration flag still applies to a manual run
 # CORS allow-list applied to every API response.
 # - allowedOrigins: full origins (scheme + host + optional port). Supports the
 #   wildcard "*" to allow any origin and per-host wildcards like

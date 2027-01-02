@@ -311,6 +311,9 @@ func (s *DataStore) InTransaction(txFunc func(*DataStore) error, txOptions ...*s
 		pendingUnlocks.rows = nil
 
 		dataStore := NewDataStoreWithTable(db, s.tableName)
+		if err := dataStore.setPropagationSourceIDSessionVar(); err != nil {
+			return err
+		}
 		if shouldForceTransactionRetry {
 			(*onStartOfTransactionToBeRetriedForcefullyHook.Load())()
 		}
@@ -332,22 +335,7 @@ func (s *DataStore) InTransaction(txFunc func(*DataStore) error, txOptions ...*s
 	}
 
 	s.dispatchPendingPropagatedUnlocks(pendingUnlocks)
-
-	//nolint:forcetypeassert // panic if it is not *propagationsBitField
-	propagationsToRun := s.ctx().Value(awaitingPropagationsContextKey).(*propagationsBitField)
-	prohibitedPropagations := getProhibitedPropagationsFromContext(s.ctx())
-
-	if propagationsToRun.Permissions && !prohibitedPropagations.Permissions {
-		propagationsToRun.Permissions = false
-		s.PermissionsGranted().computeAllAccess()
-	}
-	if propagationsToRun.Results && !prohibitedPropagations.Results {
-		propagationsToRun.Results = false
-		err = s.Results().movePropagationMarksThenProcessResultsRecomputeForItemsAndPropagate()
-	}
-	logPropagationStoppedEarlyIfNeeded(s)
-
-	return err
+	return s.runScheduledPropagations()
 }
 
 // EnsureTransaction executes the given function in a transaction and commits. If a transaction is already started,
@@ -501,6 +489,25 @@ func (s *DataStore) InsertOrUpdateMaps(
 	dataMap []map[string]any, updateColumns []string, customColumnUpdates map[string]string,
 ) error {
 	return s.DB.InsertOrUpdateMaps(s.tableName, dataMap, updateColumns, customColumnUpdates)
+}
+
+func (s *DataStore) runScheduledPropagations() error {
+	//nolint:forcetypeassert // panic if it is not *propagationsBitField
+	propagationsToRun := s.ctx().Value(awaitingPropagationsContextKey).(*propagationsBitField)
+	prohibitedPropagations := getProhibitedPropagationsFromContext(s.ctx())
+
+	if propagationsToRun.Permissions && !prohibitedPropagations.Permissions {
+		propagationsToRun.Permissions = false
+		s.PermissionsGranted().computeAllAccess()
+	}
+	var err error
+	if propagationsToRun.Results && !prohibitedPropagations.Results {
+		propagationsToRun.Results = false
+		err = s.Results().movePropagationMarksThenProcessResultsRecomputeForItemsAndPropagate()
+	}
+	logPropagationStoppedEarlyIfNeeded(s)
+
+	return err
 }
 
 func (s *DataStore) propagationSoftDeadlineExceeded() bool {

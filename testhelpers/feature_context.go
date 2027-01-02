@@ -137,6 +137,8 @@ func InitializeScenario(scenarioContext *godog.ScenarioContext) {
 	scenarioContext.Step(`^an event "([^"]+)" should have been dispatched with:$`, ctx.AnEventShouldHaveBeenDispatchedWith)
 	scenarioContext.Step(`^no event should have been dispatched$`, ctx.NoEventShouldHaveBeenDispatched)
 	scenarioContext.Step(`^no event "([^"]+)" should have been dispatched$`, ctx.NoEventOfTypeShouldHaveBeenDispatched)
+	scenarioContext.Step(`^the queued propagation source should match the dispatched request id$`,
+		ctx.QueuedPropagationSourceShouldMatchDispatchedRequestID)
 
 	scenarioContext.Step(`^the login module "token" endpoint for code "([^"]*)" returns (\d+) with body:$`,
 		ctx.TheLoginModuleTokenEndpointForCodeReturns)

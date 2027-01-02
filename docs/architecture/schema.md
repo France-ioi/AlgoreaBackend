@@ -18,7 +18,7 @@ Live in `db/migrations/` (goose). SQL or Go. Name: `YYMMDDHHMM_description.sql` 
 
 **Threads / sessions:** `threads`, `sessions`, `access_tokens`
 
-**Propagation:** `results_propagate` (inbox; `AUTO_INCREMENT` `id` PK only), `results_propagate_internal`
+**Propagation:** `results_propagate` (inbox; `AUTO_INCREMENT` `id` PK only; invisible nullable `source_id`), `results_propagate_internal` (invisible nullable `source_id` and `source_inbox_id`)
 
 **Views:** `groups_groups_active`, `groups_ancestors_active`
 

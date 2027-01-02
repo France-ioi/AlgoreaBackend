@@ -4,6 +4,7 @@ package service
 import (
 	"net/http"
 
+	"github.com/go-chi/chi/middleware"
 	"github.com/spf13/viper"
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app/auth"
@@ -42,7 +43,8 @@ func (srv *Base) GetStore(r *http.Request) *database.DataStore {
 	if srv.store == nil {
 		return nil
 	}
-	return database.NewDataStoreWithContext(r.Context(), srv.store.DB)
+	ctx := database.ContextWithPropagationSourceID(r.Context(), middleware.GetReqID(r.Context()))
+	return database.NewDataStoreWithContext(ctx, srv.store.DB)
 }
 
 // IsPropagationAsync reports whether propagation should be scheduled asynchronously.

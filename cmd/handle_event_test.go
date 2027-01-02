@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/middleware"
 	"github.com/spf13/cobra"
@@ -30,6 +31,143 @@ func TestHandleEventJSON_UnknownDetailType(t *testing.T) {
 	err := handleEventJSON(ctx, &app.Application{}, []byte(`{"detail-type":"something_else","detail":{"type":"something_else","payload":{}}}`))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown event detail type")
+}
+
+func TestHandleEventJSON_PropagationRequested_RunsWithOwnIDAndLogsInbound(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	ctx, _, hook := logging.NewContextWithNewMockLogger()
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, "run-id")
+	var ran bool
+	var runRequestID string
+	monkey.Patch(runPropagation, func(
+		runCtx context.Context, _ *cobra.Command, _ *app.Application, _ time.Time, maxDuration time.Duration,
+	) error {
+		ran = true
+		runRequestID = middleware.GetReqID(runCtx)
+		assert.Equal(t, 900*time.Second, maxDuration)
+		return nil
+	})
+	defer monkey.UnpatchAll()
+
+	config := viper.New()
+	err := handleEventJSON(ctx, &app.Application{Config: config}, []byte(`{
+		"detail-type":"propagation_requested",
+		"detail":{"type":"propagation_requested","request_id":"inbound-save-grade","payload":{"types":["results"]}}
+	}`))
+	require.NoError(t, err)
+	assert.True(t, ran)
+	assert.Equal(t, "run-id", runRequestID)
+
+	foundInboundLog := false
+	for _, entry := range hook.AllEntries() {
+		if entry.Data["inbound_request_id"] == "inbound-save-grade" {
+			foundInboundLog = true
+			assert.Equal(t, "run-id", entry.Data["req_id"])
+			break
+		}
+	}
+	assert.True(t, foundInboundLog)
+}
+
+func TestHandleEventJSON_PropagationRequested_MissingIDWarnsAndRuns(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	ctx, _, hook := logging.NewContextWithNewMockLogger()
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, "run-id")
+	var ran bool
+	monkey.Patch(runPropagation, func(context.Context, *cobra.Command, *app.Application, time.Time, time.Duration) error {
+		ran = true
+		return nil
+	})
+	defer monkey.UnpatchAll()
+
+	err := handleEventJSON(ctx, &app.Application{Config: viper.New()}, []byte(`{
+		"detail-type":"propagation_requested",
+		"detail":{"type":"propagation_requested","payload":{}}
+	}`))
+	require.NoError(t, err)
+	assert.True(t, ran)
+
+	foundWarning := false
+	for _, entry := range hook.AllEntries() {
+		if entry.Level.String() == "warning" {
+			foundWarning = true
+			break
+		}
+	}
+	assert.True(t, foundWarning)
+}
+
+func TestHandleEventJSON_PropagationRequested_LogsInboundWhenLockHeld(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	ctx, _, hook := logging.NewContextWithNewMockLogger()
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, "run-id")
+	monkey.Patch(runPropagation, func(context.Context, *cobra.Command, *app.Application, time.Time, time.Duration) error {
+		return nil
+	})
+	defer monkey.UnpatchAll()
+
+	err := handleEventJSON(ctx, &app.Application{Config: viper.New()}, []byte(`{
+		"detail-type":"propagation_requested",
+		"detail":{"type":"propagation_requested","request_id":"inbound-when-locked","payload":{}}
+	}`))
+	require.NoError(t, err)
+
+	foundInboundLog := false
+	for _, entry := range hook.AllEntries() {
+		if entry.Data["inbound_request_id"] == "inbound-when-locked" {
+			foundInboundLog = true
+			break
+		}
+	}
+	assert.True(t, foundInboundLog)
+}
+
+func TestPropagationMaxDurationFromConfig(t *testing.T) {
+	assert.Equal(t, 900*time.Second, propagationMaxDurationFromConfig(nil))
+
+	config := viper.New()
+	assert.Equal(t, 900*time.Second, propagationMaxDurationFromConfig(config))
+
+	config.Set("propagation.maxDuration", "120s")
+	assert.Equal(t, 120*time.Second, propagationMaxDurationFromConfig(config))
+
+	config.Set("propagation.maxDuration", "not-a-duration")
+	assert.Equal(t, 900*time.Second, propagationMaxDurationFromConfig(config))
+
+	config.Set("propagation.maxDuration", "0s")
+	assert.Equal(t, 900*time.Second, propagationMaxDurationFromConfig(config))
+}
+
+func TestRunPropagation_RejectsTooSmallMaxDuration(t *testing.T) {
+	err := runPropagation(context.Background(), &cobra.Command{}, &app.Application{}, time.Now(), time.Second)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "shutdown margin")
+}
+
+func TestHandleEventJSON_PropagationRequested_UsesConfiguredTimeBudget(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	ctx, _, _ := logging.NewContextWithNewMockLogger()
+	var got time.Duration
+	config := viper.New()
+	config.Set("propagation.maxDuration", "120s")
+	monkey.Patch(runPropagation, func(
+		_ context.Context, _ *cobra.Command, _ *app.Application, _ time.Time, maxDuration time.Duration,
+	) error {
+		got = maxDuration
+		return nil
+	})
+	defer monkey.UnpatchAll()
+
+	err := handleEventJSON(ctx, &app.Application{Config: config}, []byte(`{
+		"detail-type":"propagation_requested",
+		"detail":{"type":"propagation_requested","request_id":"inbound","payload":{}}
+	}`))
+	require.NoError(t, err)
+	assert.Equal(t, 120*time.Second, got)
 }
 
 func TestHandleEventJSON_InvalidJSON(t *testing.T) {
@@ -252,6 +390,44 @@ func TestRunHandleEventCommand_AppNewError(t *testing.T) {
 	defer monkey.UnpatchAll()
 
 	assert.Equal(t, expected, runHandleEventCommand(&cobra.Command{}, nil))
+}
+
+func TestRunHandleEventCommand_PropagationRequested_BudgetStartsBeforeAppNew(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	application := &app.Application{Config: viper.New()}
+	var appNewReturned time.Time
+	monkey.Patch(app.New, func(...*logging.Logger) (*app.Application, error) {
+		time.Sleep(30 * time.Millisecond)
+		appNewReturned = time.Now()
+		return application, nil
+	})
+	var startTime time.Time
+	monkey.Patch(runPropagation, func(
+		_ context.Context, _ *cobra.Command, _ *app.Application, capturedStart time.Time, _ time.Duration,
+	) error {
+		startTime = capturedStart
+		return nil
+	})
+	defer monkey.UnpatchAll()
+
+	oldStdin := os.Stdin
+	stdinReader, stdinWriter, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdin = stdinReader
+	defer func() { os.Stdin = oldStdin }()
+
+	go func() {
+		_, _ = stdinWriter.WriteString(`{
+			"detail-type":"propagation_requested",
+			"detail":{"type":"propagation_requested","request_id":"inbound-wakeup","payload":{}}
+		}`)
+		_ = stdinWriter.Close()
+	}()
+
+	require.NoError(t, runHandleEventCommand(&cobra.Command{}, []string{"test"}))
+	require.False(t, startTime.IsZero())
+	assert.True(t, startTime.Before(appNewReturned))
 }
 
 func TestRunHandleEventCommand_Success(t *testing.T) {

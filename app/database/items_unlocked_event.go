@@ -5,7 +5,10 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/go-chi/chi/middleware"
+
 	"github.com/France-ioi/AlgoreaBackend/v2/app/event"
+	"github.com/France-ioi/AlgoreaBackend/v2/app/logging"
 )
 
 // pendingPropagatedUnlocks holds unlocks granted in the current transaction so they can be
@@ -32,11 +35,20 @@ type unlockedItemRow struct {
 	ParticipantID int64
 	SourceItemID  int64
 	ItemID        int64
+	SourceID      *string
+	SourceInboxID *int64
 }
 
 type unlockEventKey struct {
 	participantID int64
 	sourceItemID  int64
+}
+
+type groupedUnlockEvent struct {
+	itemIDs       []int64
+	sourceID      string
+	sourceInboxID int64
+	hasSource     bool
 }
 
 func (s *DataStore) dispatchPendingPropagatedUnlocks(pending *pendingPropagatedUnlocks) {
@@ -47,15 +59,39 @@ func (s *DataStore) dispatchPendingPropagatedUnlocks(pending *pendingPropagatedU
 }
 
 func dispatchPropagatedItemsUnlocked(store *DataStore, unlocked []unlockedItemRow) {
-	grouped := map[unlockEventKey][]int64{}
+	grouped := map[unlockEventKey]*groupedUnlockEvent{}
 	for _, row := range unlocked {
 		key := unlockEventKey{participantID: row.ParticipantID, sourceItemID: row.SourceItemID}
-		grouped[key] = append(grouped[key], row.ItemID)
+		group := grouped[key]
+		if group == nil {
+			group = &groupedUnlockEvent{}
+			grouped[key] = group
+		}
+		group.itemIDs = append(group.itemIDs, row.ItemID)
+		if row.SourceID != nil && *row.SourceID != "" {
+			inboxID := int64(0)
+			if row.SourceInboxID != nil {
+				inboxID = *row.SourceInboxID
+			}
+			if !group.hasSource || inboxID > group.sourceInboxID {
+				group.sourceID = *row.SourceID
+				group.sourceInboxID = inboxID
+				group.hasSource = true
+			}
+		}
 	}
 
-	for key, itemIDs := range grouped {
-		event.Dispatch(store.ctx(), event.TypeItemsUnlocked, ItemsUnlockedEventPayload(
-			store, key.participantID, key.sourceItemID, itemIDs, false, nil))
+	runID := middleware.GetReqID(store.ctx())
+	for key, group := range grouped {
+		requestID := runID
+		if group.hasSource {
+			requestID = group.sourceID
+		}
+		logging.EntryFromContext(store.ctx()).
+			WithField("event_request_id", requestID).
+			Info("dispatching items_unlocked")
+		event.DispatchWithRequestID(store.ctx(), requestID, event.TypeItemsUnlocked, ItemsUnlockedEventPayload(
+			store, key.participantID, key.sourceItemID, group.itemIDs, false, nil))
 	}
 }
 
