@@ -10,7 +10,7 @@ type Event struct {
 	SourceApp string         `json:"source_app"`         // Source application (always "algoreabackend")
 	Instance  string         `json:"instance,omitempty"` // Optional instance identifier (e.g., "prod", "staging")
 	Time      time.Time      `json:"time"`               // When the event occurred
-	RequestID string         `json:"request_id"`         // Request ID for correlation; always present
+	RequestID string         `json:"request_id"`         // Request ID for correlation
 	Payload   map[string]any `json:"payload"`            // Event-specific data
 }
 
