@@ -26,7 +26,7 @@ What follows the operation:
 ## Commands
 
 ```bash
-make test              # race + coverage → test-results/coverage.txt
+make test              # race + coverage → test-results/coverage.txt; includes ./app/... and ./cmd/...
 make test-dev          # faster, uses cache (no coverage profile)
 make test-unit
 make test-bdd

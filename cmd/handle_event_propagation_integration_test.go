@@ -147,6 +147,29 @@ func TestHandleEventJSON_PropagationRequested_MissingIDStillRuns(t *testing.T) {
 	assert.True(t, env.loggedMissingIDWarning())
 }
 
+func TestHandleEventJSON_PropagationRequested_HonorsConfiguredTimeBudget(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	env := setupUnlockPropagationFixture(t)
+	defer env.close()
+
+	require.NoError(t, env.db.Exec(`
+		UPDATE results_propagate SET source_id = 'req-a' WHERE participant_id = 101`).Error())
+	env.app.Config.Set("propagation.maxDuration", "91s")
+
+	ctx := logging.ContextWithLogger(env.db.GetContext(), env.logger)
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, env.runID)
+	ctx = env.app.ContextWithEventDispatcher(ctx)
+	raw := []byte(`{"detail-type":"propagation_requested","detail":{` +
+		`"type":"propagation_requested","request_id":"inbound-wakeup","payload":{}}}`)
+	require.NoError(t, handleEventJSONFrom(ctx, env.app, raw, time.Now().Add(-time.Hour)))
+
+	var remaining int64
+	require.NoError(t, env.db.Table("results_propagate_internal").Count(&remaining).Error())
+	assert.Positive(t, remaining)
+	assert.Empty(t, unlockedRequestID(env.mock.GetEvents(), "101"))
+}
+
 func TestRunPropagation_StopsWhenSoftDeadlineAlreadyPassed(t *testing.T) {
 	testoutput.SuppressIfPasses(t)
 

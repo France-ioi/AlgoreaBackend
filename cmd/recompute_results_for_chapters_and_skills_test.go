@@ -35,15 +35,25 @@ func TestRunRecomputeResultsCommand_AttachesEventDispatcher(t *testing.T) {
 	monkey.Patch(app.New, func(...*logging.Logger) (*app.Application, error) {
 		return application, nil
 	})
+	mock.ExpectQuery("^SELECT id FROM `items` WHERE \\(type = 'Chapter' OR type = 'Skill'\\)$").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)).AddRow(int64(12)))
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "InTransaction",
+		func(s *database.DataStore, fn func(*database.DataStore) error, _ ...*sql.TxOptions) error {
+			return fn(s)
+		})
 	var dispatcherOnStore event.Dispatcher
-	var requestIDOnStore string
-	var requestIDAgain string
-	monkey.Patch(recomputeResultsForChaptersAndSkills, func(store *database.DataStore) error {
-		dispatcherOnStore = event.DispatcherFromContext(store.GetContext())
-		requestIDOnStore = middleware.GetReqID(store.GetContext())
-		requestIDAgain = middleware.GetReqID(store.GetContext())
-		return nil
-	})
+	var requestIDs []string
+	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "ScheduleResultsPropagation",
+		func(s *database.DataStore) {
+			dispatcherOnStore = event.DispatcherFromContext(s.GetContext())
+			requestIDs = append(requestIDs, middleware.GetReqID(s.GetContext()))
+		})
+	mock.ExpectExec("^INSERT INTO results_recompute_for_items").
+		WithArgs(int64(11)).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec("^INSERT INTO results_recompute_for_items").
+		WithArgs(int64(12)).
+		WillReturnResult(sqlmock.NewResult(1, 1))
 	defer monkey.UnpatchAll()
 
 	cmd := &cobra.Command{}
@@ -51,8 +61,9 @@ func TestRunRecomputeResultsCommand_AttachesEventDispatcher(t *testing.T) {
 	cmd.SetOut(&out)
 	require.NoError(t, runRecomputeResultsCommand(cmd, nil))
 	assert.Equal(t, mockDispatcher, dispatcherOnStore)
-	assert.NotEmpty(t, requestIDOnStore)
-	assert.Equal(t, requestIDOnStore, requestIDAgain)
+	require.Len(t, requestIDs, 2)
+	assert.NotEmpty(t, requestIDs[0])
+	assert.Equal(t, requestIDs[0], requestIDs[1])
 	assert.Contains(t, out.String(), "Done.")
 	require.NoError(t, mock.ExpectationsWereMet())
 }
