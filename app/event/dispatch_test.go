@@ -2,7 +2,9 @@ package event
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/go-chi/chi/middleware"
@@ -10,6 +12,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/France-ioi/AlgoreaBackend/v2/app/logging"
+	"github.com/France-ioi/AlgoreaBackend/v2/testhelpers/monkey"
+	"github.com/France-ioi/AlgoreaBackend/v2/testhelpers/testoutput"
 )
 
 func TestDispatch_NoopWhenNoDispatcher(_ *testing.T) {
@@ -49,6 +53,17 @@ func TestDispatch_SendsEventToDispatcher(t *testing.T) {
 		}
 	}
 	assert.True(t, foundErrorLog)
+}
+
+func TestNewRequestID_PanicsWhenRandReadFails(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	expectedError := errors.New("some error")
+	patch := monkey.Patch(rand.Read, func([]byte) (int, error) {
+		return 1, expectedError
+	})
+	defer patch.Unpatch()
+	assert.PanicsWithValue(t, "cannot generate request_id: "+expectedError.Error(), func() { NewRequestID() })
 }
 
 func TestEvent_JSONAlwaysIncludesRequestID(t *testing.T) {
