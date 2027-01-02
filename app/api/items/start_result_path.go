@@ -105,6 +105,10 @@ func (srv *Service) startResultPath(responseWriter http.ResponseWriter, httpRequ
 		data := result[0]
 		rowsToInsert := make([]map[string]any, 0, len(data))
 		rowsToInsertPropagate := make([]map[string]any, 0, len(data))
+		var sourceID any
+		if id := database.PropagationSourceIDFromContext(store.GetContext()); id != "" {
+			sourceID = id
+		}
 		for index, itemID := range ids {
 			attemptID = data[fmt.Sprintf("attempt_id%d", index)].(int64)       //nolint:forcetypeassert // we know it is int64
 			if data[fmt.Sprintf("has_started_result%d", index)].(int64) == 1 { //nolint:forcetypeassert // we know it is int64
@@ -122,6 +126,7 @@ func (srv *Service) startResultPath(responseWriter http.ResponseWriter, httpRequ
 				"participant_id": participantID,
 				"attempt_id":     attemptID,
 				"state":          "to_be_propagated",
+				"source_id":      sourceID,
 			})
 		}
 		if len(rowsToInsert) > 0 {

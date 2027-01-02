@@ -3,12 +3,15 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/middleware"
+	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -122,6 +125,84 @@ func TestHandleEventJSON_PropagationRequested_UnknownSourceUsesRunID(t *testing.
 
 	requestID := unlockedRequestID(env.mock.GetEvents(), "101")
 	assert.Equal(t, env.runID, requestID)
+}
+
+func TestRunPropagation_StopsWhenSoftDeadlineAlreadyPassed(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	env := setupUnlockPropagationFixture(t)
+	defer env.close()
+
+	require.NoError(t, env.db.Exec(`
+		UPDATE results_propagate SET source_id = 'req-a' WHERE participant_id = 101`).Error())
+
+	ctx := logging.ContextWithLogger(context.Background(), env.logger)
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, env.runID)
+	ctx = env.app.ContextWithEventDispatcher(ctx)
+
+	cmd := &cobra.Command{}
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	require.NoError(t, runPropagation(
+		ctx, cmd, env.app, time.Now().Add(-time.Hour), propagationShutdownMargin+time.Second))
+
+	assert.Contains(t, out.String(), "stopped early")
+	// Drain still moves inbox rows into results_propagate_internal; the deadline stops the
+	// processing loop before unlocks.
+	var remaining int64
+	require.NoError(t, env.db.Table("results_propagate_internal").Count(&remaining).Error())
+	assert.Positive(t, remaining)
+	assert.Empty(t, unlockedRequestID(env.mock.GetEvents(), "101"))
+}
+
+func TestHandleEventJSON_PropagationRequested_HonorsDisableForResults(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	env := setupUnlockPropagationFixture(t)
+	defer env.close()
+
+	database.ProhibitResultsPropagation(env.db)
+	// Production handle-event builds its context from the logger, not from the DB connection.
+	ctx := logging.ContextWithLogger(context.Background(), env.logger)
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, env.runID)
+	ctx = env.app.ContextWithEventDispatcher(ctx)
+	raw := []byte(`{"detail-type":"propagation_requested","detail":{` +
+		`"type":"propagation_requested","request_id":"inbound-wakeup","payload":{}}}`)
+	require.NoError(t, handleEventJSON(ctx, env.app, raw))
+
+	var remaining int64
+	require.NoError(t, env.db.Table("results_propagate").Count(&remaining).Error())
+	assert.Positive(t, remaining)
+	assert.Empty(t, unlockedRequestID(env.mock.GetEvents(), "101"))
+}
+
+func TestHandleEventJSON_PropagationRequested_SkipsWhenLockHeld(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	env := setupUnlockPropagationFixture(t)
+	defer env.close()
+
+	lockCtx := env.db.GetContext()
+	conn, err := env.db.GetSQLDB().Conn(lockCtx)
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+
+	var locked int
+	require.NoError(t, conn.QueryRowContext(
+		lockCtx,
+		"SELECT GET_LOCK('propagation_command', 10)",
+	).Scan(&locked))
+	require.Equal(t, 1, locked)
+	defer func() {
+		_, _ = conn.ExecContext(lockCtx, "SELECT RELEASE_LOCK('propagation_command')")
+	}()
+
+	env.handlePropagationRequested(t)
+
+	var remaining int64
+	require.NoError(t, env.db.Table("results_propagate").Count(&remaining).Error())
+	assert.Positive(t, remaining)
+	assert.Empty(t, unlockedRequestID(env.mock.GetEvents(), "101"))
 }
 
 type propagationHandleEnv struct {

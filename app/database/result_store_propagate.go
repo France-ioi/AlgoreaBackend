@@ -861,7 +861,8 @@ func moveFromResultsPropagateToResultsPropagateInternal(store *DataStore) bool {
 			insertResult := store.Exec(`
 				INSERT INTO results_propagate_internal (participant_id, attempt_id, item_id, state, source_id, source_inbox_id)
 				SELECT results_propagate.participant_id, results_propagate.attempt_id, results_propagate.item_id,
-					results_propagate.state, results_propagate.source_id, results_propagate.id
+					results_propagate.state, results_propagate.source_id,
+					IF(results_propagate.source_id IS NULL, NULL, results_propagate.id)
 				FROM results_propagate
 				JOIN results USING(participant_id, attempt_id, item_id)
 				WHERE results_propagate.id IN (?)

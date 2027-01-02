@@ -163,6 +163,42 @@ func TestResultStore_Propagate_Unlocks_DoesNotDispatchItemsUnlockedWhenOuterTran
 	assert.Empty(t, itemsUnlockedEvents(mockDispatcher))
 }
 
+func TestResultStore_Propagate_Unlocks_KnownSourceReplacesNullWithHigherInboxID(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	db := testhelpers.SetupDBWithFixture(testhelpers.CreateTestContext(), "results_propagation/_common", "results_propagation/unlocks")
+	defer func() { _ = db.Close() }()
+
+	prepareDependencies(t, db)
+	restoreChunk := database.SetResultsPropagateDrainChunkSizeForTests(1)
+	defer restoreChunk()
+
+	require.NoError(t, db.Exec(`DELETE FROM results_propagate`).Error())
+	require.NoError(t, db.Exec(`
+		INSERT INTO results_propagate_internal (participant_id, attempt_id, item_id, state, source_id, source_inbox_id)
+		VALUES (101, 1, 3, 'to_be_propagated', NULL, 20)`).Error())
+	require.NoError(t, db.Exec(`
+		INSERT INTO results_propagate (id, participant_id, attempt_id, item_id, state, source_id) VALUES
+			(10, 101, 1, 3, 'to_be_propagated', 'early-known'),
+			(15, 101, 1, 3, 'to_be_propagated', 'later-known')`).Error())
+
+	mockDispatcher := event.NewMockDispatcher()
+	ctx := event.ContextWithDispatcher(db.GetContext(), mockDispatcher)
+	dataStore := database.NewDataStoreWithContext(ctx, db)
+
+	moveFromResultsPropagateToResultsPropagateInternal(dataStore)
+	require.NoError(t, dataStore.Results().Propagate())
+
+	var requestID string
+	for _, dispatched := range mockDispatcher.GetEvents() {
+		if dispatched.Type == event.TypeItemsUnlocked && dispatched.Payload["unlock_source_item_id"] == "3" {
+			requestID = dispatched.RequestID
+			break
+		}
+	}
+	assert.Equal(t, "later-known", requestID)
+}
+
 func TestResultStore_Propagate_Unlocks_DoesNotDispatchItemsUnlockedWhenChunkRollsBack(t *testing.T) {
 	testoutput.SuppressIfPasses(t)
 

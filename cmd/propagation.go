@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/go-chi/chi/middleware"
 	_ "github.com/go-sql-driver/mysql" // use to force database/sql to use mysql
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -109,7 +110,10 @@ func runPropagation(
 	stopSIGTERM := startPropagationSIGTERMHandler(storeCtx, application)
 	defer stopSIGTERM()
 
-	err := database.NewDataStoreWithContext(storeCtx, application.Database).
+	// Capture the connection context after the deadline holder is installed. Cloning a context
+	// captured before SetPropagationSoftDeadline hides both the deadline and disableForResults.
+	workCtx := propagationWorkContext(storeCtx, application)
+	err := database.NewDataStoreWithContext(workCtx, application.Database).
 		WithNamedLock(propagationCommandLockName, lockTimeout, func(s *database.DataStore) error {
 			return s.InTransaction(func(store *database.DataStore) error {
 				store.SchedulePermissionsPropagation()
@@ -118,7 +122,7 @@ func runPropagation(
 			})
 		})
 	if err != nil {
-		return handlePropagationLockError(storeCtx, cmd, err)
+		return handlePropagationLockError(workCtx, cmd, err)
 	}
 
 	printPropagationCompletion(cmd, application.Database)
@@ -140,6 +144,15 @@ func propagationMaxDurationFromConfig(config *viper.Viper) time.Duration {
 		return defaultPropagationMaxDuration
 	}
 	return duration
+}
+
+func propagationWorkContext(storeCtx context.Context, application *app.Application) context.Context {
+	workCtx := application.Database.GetContext()
+	workCtx = logging.ContextWithLogger(workCtx, logging.LoggerFromContext(storeCtx))
+	if requestID := middleware.GetReqID(storeCtx); requestID != "" {
+		workCtx = context.WithValue(workCtx, middleware.RequestIDKey, requestID)
+	}
+	return application.ContextWithEventDispatcher(workCtx)
 }
 
 func enablePropagationCommandDebugLogging(ctx context.Context) {

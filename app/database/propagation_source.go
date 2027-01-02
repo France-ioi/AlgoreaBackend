@@ -57,19 +57,21 @@ func (s *DataStore) setPropagationSourceIDSessionVar() error {
 
 // latestKnownSourceUpdateSQL updates source columns on table. Names are qualified because
 // INSERT ... SELECT ... ON DUPLICATE KEY UPDATE otherwise sees source_id on both sides.
+// MySQL applies assignments left to right, so source_inbox_id is written first: the source_id
+// assignment would otherwise make "source_id IS NULL" false before the inbox id is updated.
 func latestKnownSourceUpdateSQL(table string) string {
-	return table + `.source_id = IF(
-		VALUES(source_id) IS NOT NULL AND (
-			` + table + `.source_id IS NULL OR VALUES(source_inbox_id) > IFNULL(` + table + `.source_inbox_id, 0)
-		),
-		VALUES(source_id),
-		` + table + `.source_id
-	),
-	` + table + `.source_inbox_id = IF(
+	return table + `.source_inbox_id = IF(
 		VALUES(source_id) IS NOT NULL AND (
 			` + table + `.source_id IS NULL OR VALUES(source_inbox_id) > IFNULL(` + table + `.source_inbox_id, 0)
 		),
 		VALUES(source_inbox_id),
 		` + table + `.source_inbox_id
+	),
+	` + table + `.source_id = IF(
+		VALUES(source_id) IS NOT NULL AND (
+			` + table + `.source_id IS NULL OR ` + table + `.source_inbox_id <=> VALUES(source_inbox_id)
+		),
+		VALUES(source_id),
+		` + table + `.source_id
 	)`
 }
