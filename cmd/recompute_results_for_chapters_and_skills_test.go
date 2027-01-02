@@ -37,9 +37,11 @@ func TestRunRecomputeResultsCommand_AttachesEventDispatcher(t *testing.T) {
 	})
 	var dispatcherOnStore event.Dispatcher
 	var requestIDOnStore string
+	var requestIDAgain string
 	monkey.Patch(recomputeResultsForChaptersAndSkills, func(store *database.DataStore) error {
 		dispatcherOnStore = event.DispatcherFromContext(store.GetContext())
 		requestIDOnStore = middleware.GetReqID(store.GetContext())
+		requestIDAgain = middleware.GetReqID(store.GetContext())
 		return nil
 	})
 	defer monkey.UnpatchAll()
@@ -50,6 +52,7 @@ func TestRunRecomputeResultsCommand_AttachesEventDispatcher(t *testing.T) {
 	require.NoError(t, runRecomputeResultsCommand(cmd, nil))
 	assert.Equal(t, mockDispatcher, dispatcherOnStore)
 	assert.NotEmpty(t, requestIDOnStore)
+	assert.Equal(t, requestIDOnStore, requestIDAgain)
 	assert.Contains(t, out.String(), "Done.")
 	require.NoError(t, mock.ExpectationsWereMet())
 }

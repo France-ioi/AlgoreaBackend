@@ -42,8 +42,11 @@ func TestRunDBRecomputeCommand_AttachesEventDispatcher(t *testing.T) {
 		func(*database.GroupGroupStore) error { return nil })
 	monkey.PatchInstanceMethod(reflect.TypeFor[*database.ItemItemStore](), "CreateNewAncestors",
 		func(*database.ItemItemStore) error { return nil })
+	var requestIDOnPermissions string
 	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "SchedulePermissionsPropagation",
-		func(*database.DataStore) {})
+		func(s *database.DataStore) {
+			requestIDOnPermissions = middleware.GetReqID(s.GetContext())
+		})
 	var dispatcherOnStore event.Dispatcher
 	var requestIDOnStore string
 	monkey.PatchInstanceMethod(reflect.TypeFor[*database.DataStore](), "ScheduleResultsPropagation",
@@ -59,6 +62,7 @@ func TestRunDBRecomputeCommand_AttachesEventDispatcher(t *testing.T) {
 	require.NoError(t, runDBRecomputeCommand(cmd, nil))
 	assert.Equal(t, mockDispatcher, dispatcherOnStore)
 	assert.NotEmpty(t, requestIDOnStore)
+	assert.Equal(t, requestIDOnPermissions, requestIDOnStore)
 	assert.Contains(t, out.String(), "DONE")
 	require.NoError(t, mock.ExpectationsWereMet())
 }

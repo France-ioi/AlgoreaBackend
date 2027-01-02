@@ -53,6 +53,8 @@ func TestHandleEventJSON_PropagationRequested_TwoParticipantsKeepTheirOwnRequest
 	assert.Equal(t, "req-a", unlockedRequestID(events, "101"))
 	assert.Equal(t, "req-b", unlockedRequestID(events, "102"))
 	assert.NotEqual(t, env.runID, unlockedRequestID(events, "101"))
+	assert.True(t, env.loggedEventRequestID("req-a"))
+	assert.True(t, env.loggedEventRequestID("req-b"))
 }
 
 func TestHandleEventJSON_PropagationRequested_ParentUnlockKeepsChildRequestID(t *testing.T) {
@@ -125,6 +127,24 @@ func TestHandleEventJSON_PropagationRequested_UnknownSourceUsesRunID(t *testing.
 
 	requestID := unlockedRequestID(env.mock.GetEvents(), "101")
 	assert.Equal(t, env.runID, requestID)
+	assert.True(t, env.loggedEventRequestID(env.runID))
+}
+
+func TestHandleEventJSON_PropagationRequested_MissingIDStillRuns(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	env := setupUnlockPropagationFixture(t)
+	defer env.close()
+
+	ctx := logging.ContextWithLogger(env.db.GetContext(), env.logger)
+	ctx = context.WithValue(ctx, middleware.RequestIDKey, env.runID)
+	ctx = env.app.ContextWithEventDispatcher(ctx)
+	raw := []byte(`{"detail-type":"propagation_requested","detail":{` +
+		`"type":"propagation_requested","payload":{}}}`)
+	require.NoError(t, handleEventJSON(ctx, env.app, raw))
+
+	assert.Equal(t, env.runID, unlockedRequestID(env.mock.GetEvents(), "101"))
+	assert.True(t, env.loggedMissingIDWarning())
 }
 
 func TestRunPropagation_StopsWhenSoftDeadlineAlreadyPassed(t *testing.T) {
@@ -208,12 +228,14 @@ func TestHandleEventJSON_PropagationRequested_SkipsWhenLockHeld(t *testing.T) {
 }
 
 type propagationHandleEnv struct {
-	db            *database.DB
-	app           *app.Application
-	mock          *event.MockDispatcher
-	runID         string
-	logger        *logging.Logger
-	loggedInbound func(string) bool
+	db                     *database.DB
+	app                    *app.Application
+	mock                   *event.MockDispatcher
+	runID                  string
+	logger                 *logging.Logger
+	loggedInbound          func(string) bool
+	loggedEventRequestID   func(string) bool
+	loggedMissingIDWarning func() bool
 }
 
 func setupUnlockPropagationFixture(t *testing.T) *propagationHandleEnv {
@@ -248,6 +270,22 @@ func setupUnlockPropagationFixture(t *testing.T) *propagationHandleEnv {
 		loggedInbound: func(id string) bool {
 			for _, entry := range logHook.AllEntries() {
 				if entry.Data["inbound_request_id"] == id {
+					return true
+				}
+			}
+			return false
+		},
+		loggedEventRequestID: func(id string) bool {
+			for _, entry := range logHook.AllEntries() {
+				if entry.Data["event_request_id"] == id {
+					return true
+				}
+			}
+			return false
+		},
+		loggedMissingIDWarning: func() bool {
+			for _, entry := range logHook.AllEntries() {
+				if entry.Message == "propagation_requested event has no request_id" {
 					return true
 				}
 			}

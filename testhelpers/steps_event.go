@@ -150,19 +150,22 @@ func (ctx *TestContext) QueuedPropagationSourceShouldMatchDispatchedRequestID() 
 		return errors.New("no dispatched event carried a request_id")
 	}
 
-	var sources []string
-	if err := ctx.application.Database.Raw(
-		"SELECT DISTINCT source_id FROM results_propagate WHERE source_id IS NOT NULL",
-	).Pluck("source_id", &sources).Error(); err != nil {
+	var queued int64
+	if err := ctx.application.Database.Table("results_propagate").Count(&queued).Error(); err != nil {
 		return err
 	}
-	if len(sources) == 0 {
+	if queued == 0 {
 		return errors.New("no queued results_propagate row recorded a source_id")
 	}
-	for _, source := range sources {
-		if source != requestID {
-			return fmt.Errorf("queued source_id %q does not match request_id %q", source, requestID)
-		}
+
+	var mismatched int64
+	if err := ctx.application.Database.Table("results_propagate").
+		Where("source_id IS NULL OR source_id <> ?", requestID).
+		Count(&mismatched).Error(); err != nil {
+		return err
+	}
+	if mismatched > 0 {
+		return fmt.Errorf("%d queued results_propagate row(s) do not carry request_id %q", mismatched, requestID)
 	}
 	return nil
 }
