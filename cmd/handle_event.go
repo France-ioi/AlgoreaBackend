@@ -51,6 +51,9 @@ type eventDetailEnvelope struct {
 }
 
 func runHandleEventCommand(_ *cobra.Command, args []string) error {
+	// Include app.New() and the stdin read: that is what the Lambda bills.
+	startTime := time.Now()
+
 	if len(args) > 0 {
 		appenv.SetEnv(args[0])
 	}
@@ -72,10 +75,14 @@ func runHandleEventCommand(_ *cobra.Command, args []string) error {
 	}
 
 	ctx := application.ContextWithEventDispatcher(createContextWithLogger(application.Config))
-	return handleEventJSON(ctx, application, raw)
+	return handleEventJSONFrom(ctx, application, raw, startTime)
 }
 
 func handleEventJSON(ctx context.Context, application *app.Application, raw []byte) error {
+	return handleEventJSONFrom(ctx, application, raw, time.Now())
+}
+
+func handleEventJSONFrom(ctx context.Context, application *app.Application, raw []byte, startTime time.Time) error {
 	var envelope eventBridgeEnvelope
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return fmt.Errorf("invalid EventBridge event JSON: %w", err)
@@ -99,7 +106,7 @@ func handleEventJSON(ctx context.Context, application *app.Application, raw []by
 		}
 		return handleGroupResultsExportRequested(ctx, application, detail.Payload)
 	case detailTypePropagationRequested:
-		return handlePropagationRequested(ctx, application, detail.RequestID)
+		return handlePropagationRequested(ctx, application, detail.RequestID, startTime)
 	default:
 		logging.EntryFromContext(ctx).WithField("detail_type", detailType).Error("unknown event detail type")
 		return fmt.Errorf("unknown event detail type: %s", detailType)
@@ -121,7 +128,9 @@ func parseEventDetail(envelope eventBridgeEnvelope) (string, eventDetailEnvelope
 	return detailType, detail, nil
 }
 
-func handlePropagationRequested(ctx context.Context, application *app.Application, inboundRequestID string) error {
+func handlePropagationRequested(
+	ctx context.Context, application *app.Application, inboundRequestID string, startTime time.Time,
+) error {
 	entry := logging.EntryFromContext(ctx)
 	if inboundRequestID == "" {
 		entry.Warn("propagation_requested event has no request_id")
@@ -129,7 +138,7 @@ func handlePropagationRequested(ctx context.Context, application *app.Applicatio
 		entry.WithField("inbound_request_id", inboundRequestID).Info("propagation requested")
 	}
 
-	return runPropagation(ctx, &cobra.Command{}, application, time.Now(), propagationMaxDurationFromConfig(application.Config))
+	return runPropagation(ctx, &cobra.Command{}, application, startTime, propagationMaxDurationFromConfig(application.Config))
 }
 
 func handleGroupResultsExportRequested(

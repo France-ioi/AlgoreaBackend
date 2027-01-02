@@ -203,14 +203,17 @@ func TestHandleEventJSON_PropagationRequested_SkipsWhenLockHeld(t *testing.T) {
 	require.NoError(t, env.db.Table("results_propagate").Count(&remaining).Error())
 	assert.Positive(t, remaining)
 	assert.Empty(t, unlockedRequestID(env.mock.GetEvents(), "101"))
+
+	assert.True(t, env.loggedInbound("inbound-wakeup"))
 }
 
 type propagationHandleEnv struct {
-	db     *database.DB
-	app    *app.Application
-	mock   *event.MockDispatcher
-	runID  string
-	logger *logging.Logger
+	db            *database.DB
+	app           *app.Application
+	mock          *event.MockDispatcher
+	runID         string
+	logger        *logging.Logger
+	loggedInbound func(string) bool
 }
 
 func setupUnlockPropagationFixture(t *testing.T) *propagationHandleEnv {
@@ -230,7 +233,7 @@ func setupUnlockPropagationFixture(t *testing.T) *propagationHandleEnv {
 	prepareUnlockDependencies(t, db)
 
 	mockDispatcher := event.NewMockDispatcher()
-	logger, _ := logging.NewMockLogger()
+	logger, logHook := logging.NewMockLogger()
 	ctx = logging.ContextWithLogger(db.GetContext(), logger)
 	application := &app.Application{
 		Database:        db,
@@ -242,6 +245,14 @@ func setupUnlockPropagationFixture(t *testing.T) *propagationHandleEnv {
 	return &propagationHandleEnv{
 		db: db, app: application, mock: mockDispatcher,
 		runID: middleware.GetReqID(ctx), logger: logger,
+		loggedInbound: func(id string) bool {
+			for _, entry := range logHook.AllEntries() {
+				if entry.Data["inbound_request_id"] == id {
+					return true
+				}
+			}
+			return false
+		},
 	}
 }
 

@@ -392,6 +392,44 @@ func TestRunHandleEventCommand_AppNewError(t *testing.T) {
 	assert.Equal(t, expected, runHandleEventCommand(&cobra.Command{}, nil))
 }
 
+func TestRunHandleEventCommand_PropagationRequested_BudgetStartsBeforeAppNew(t *testing.T) {
+	testoutput.SuppressIfPasses(t)
+
+	application := &app.Application{Config: viper.New()}
+	var appNewReturned time.Time
+	monkey.Patch(app.New, func(...*logging.Logger) (*app.Application, error) {
+		time.Sleep(30 * time.Millisecond)
+		appNewReturned = time.Now()
+		return application, nil
+	})
+	var startTime time.Time
+	monkey.Patch(runPropagation, func(
+		_ context.Context, _ *cobra.Command, _ *app.Application, capturedStart time.Time, _ time.Duration,
+	) error {
+		startTime = capturedStart
+		return nil
+	})
+	defer monkey.UnpatchAll()
+
+	oldStdin := os.Stdin
+	stdinReader, stdinWriter, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdin = stdinReader
+	defer func() { os.Stdin = oldStdin }()
+
+	go func() {
+		_, _ = stdinWriter.WriteString(`{
+			"detail-type":"propagation_requested",
+			"detail":{"type":"propagation_requested","request_id":"inbound-wakeup","payload":{}}
+		}`)
+		_ = stdinWriter.Close()
+	}()
+
+	require.NoError(t, runHandleEventCommand(&cobra.Command{}, []string{"test"}))
+	require.False(t, startTime.IsZero())
+	assert.True(t, startTime.Before(appNewReturned))
+}
+
 func TestRunHandleEventCommand_Success(t *testing.T) {
 	testoutput.SuppressIfPasses(t)
 
